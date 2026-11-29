@@ -100,7 +100,12 @@ export default function SettingsPage() {
     }
   }, [profile]);
 
-  const handleSaveProfile = () => {
+  // All profile cards write the same tenant profile row, so each card's Save
+  // persists every profile field; savingSection only scopes the spinner.
+  const [savingSection, setSavingSection] = useState<string | null>(null);
+
+  const handleSaveProfile = (section: string) => {
+    setSavingSection(section);
     updateProfile.mutate({
       trading_name: tradingName.trim() || null,
       address_line2: addressLine2.trim() || null,
@@ -119,8 +124,14 @@ export default function SettingsPage() {
       default_branch_code: defaultBranchCode.trim() || null,
       invoice_terms: invoiceTerms.trim() || null,
       invoice_footer_note: invoiceFooterNote.trim() || "Thank you for your business",
-    });
+    }, { onSettled: () => setSavingSection(null) });
   };
+
+  const profileSaveButton = (section: string) => (
+    <Button onClick={() => handleSaveProfile(section)} disabled={updateProfile.isPending}>
+      {updateProfile.isPending && savingSection === section ? "Saving..." : "Save Changes"}
+    </Button>
+  );
 
   const missingSupplierDetails =
     !(companyName || tenant?.company_name) || !address.trim() || !phone.trim() || !bankAccountNo.trim();
@@ -328,6 +339,7 @@ export default function SettingsPage() {
               />
               <p className="mt-1 text-xs text-muted-foreground">The registered name shown on invoices and statutory documents is set above (Company Name). This is the brand name shown in the invoice logo lockup, if it differs.</p>
             </div>
+            {profileSaveButton("identity")}
           </div>
         </div>
 
@@ -385,6 +397,7 @@ export default function SettingsPage() {
                 />
               </div>
             </div>
+            {profileSaveButton("contact")}
           </div>
         </div>
 
@@ -421,6 +434,7 @@ export default function SettingsPage() {
                 />
               </div>
             </div>
+            {profileSaveButton("tax")}
           </div>
         </div>
 
@@ -477,6 +491,7 @@ export default function SettingsPage() {
                 />
               </div>
             </div>
+            {profileSaveButton("bank")}
           </div>
         </div>
 
@@ -519,9 +534,7 @@ export default function SettingsPage() {
                 className="mt-1 w-full text-sm border rounded-md px-3 py-2 bg-background text-foreground"
               />
             </div>
-            <Button onClick={handleSaveProfile} disabled={updateProfile.isPending}>
-              {updateProfile.isPending ? "Saving..." : "Save Changes"}
-            </Button>
+            {profileSaveButton("invoice")}
           </div>
         </div>
 
