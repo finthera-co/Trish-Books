@@ -95,10 +95,12 @@ function checkAccount(acc: any, id: string, label: string, problems: string[]) {
 }
 
 async function isPeriodClosed(ctx: BookkeepingContext, date: string): Promise<boolean> {
-  const { data } = await ctx.supabase.rpc("is_period_closed", {
+  const { data, error } = await ctx.supabase.rpc("is_period_closed", {
     p_tenant_id: ctx.tenantId,
     p_date: date,
   });
+  // Fail closed: an error must not read as "period open".
+  if (error) throw new Error(`Could not check whether ${date} is in a closed period: ${error.message}`);
   return data === true;
 }
 

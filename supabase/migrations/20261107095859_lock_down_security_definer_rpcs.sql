@@ -9,10 +9,15 @@
 -- every public invoice-assets logo URL.
 --
 --   1. assert_tenant_access(): one guard for "caller belongs to this tenant".
---   2. Guard the 15 such functions the app / user-JWT edge functions call.
---   3. Revoke the other 32 from anon + authenticated (internal / service-role only).
+--   2. Guard the 16 such functions the app / user-JWT edge functions call
+--      (is_period_closed included: the bookkeeping agent calls it on the user's JWT).
+--   3. Revoke the other 31 from anon + authenticated (internal / service-role only).
 --   4. Revoke anon from every public SECURITY DEFINER function — nothing runs
 --      before login except the signup_requests insert, which uses no functions.
+--      Exception: the four no-argument "who am I" helpers that RLS policies call.
+--      ~150 policies are TO public, so anon evaluates them on any table read;
+--      without EXECUTE those reads would error instead of returning no rows.
+--      The helpers key on auth.uid() only, so anon just gets NULL / false.
 --   5. Stop new functions being granted to anon/PUBLIC by default.
 
 -- ─── 1. Guard ──────────────────────────────────────────────────────────────
@@ -242,6 +247,19 @@ AS $function$
   WHERE public.assert_tenant_access(p_tenant_id);
 $function$;
 
+-- Called on the user's JWT by the bookkeeping agent (and by definer functions).
+-- FROM-less outer SELECT so the guard always runs: it raises or yields a row.
+CREATE OR REPLACE FUNCTION public.is_period_closed(p_tenant_id uuid, p_date date)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+  SELECT EXISTS (SELECT 1 FROM public.fiscal_periods
+    WHERE tenant_id=p_tenant_id AND status='closed' AND p_date BETWEEN period_start AND period_end)
+  WHERE public.assert_tenant_access(p_tenant_id);
+$function$;
+
 -- ─── 3. Internal / service-role-only: no client access at all ──────────────
 -- None are called via .rpc() from the app or with a user JWT; the only
 -- in-database callers are SECURITY DEFINER functions (which run as owner).
@@ -263,7 +281,7 @@ BEGIN
         'ensure_cash_over_short_account', 'ensure_leave_balance', 'ensure_tax_account',
         'generate_bill_number', 'generate_voucher_number',
         'get_tax_members', 'get_tax_rate', 'get_user_permission',
-        'is_attendance_period_locked', 'is_cash_or_bank_account', 'is_period_closed',
+        'is_attendance_period_locked', 'is_cash_or_bank_account',
         'next_pcv_serial_block', 'notify_invoice_creator', 'notify_invoice_step_approvers',
         'pc_locked_ledger_balance', 'recalc_budget_consumption',
         'recalc_budget_for_bank_batch', 'recalc_budget_for_pc_import_batch',
@@ -283,9 +301,23 @@ $$;
 DO $$
 DECLARE
   r record;
+  v_policy_helpers constant text[] :=
+    ARRAY['get_user_tenant_id', 'is_super_admin', 'get_user_role_name', 'get_user_employee_id'];
+  v_unlisted text;
 BEGIN
+  -- Fail loudly if a policy has started calling some other definer function:
+  -- revoking it from anon would turn anon table reads into errors.
+  SELECT string_agg(DISTINCT f.proname, ', ') INTO v_unlisted
+  FROM pg_policies pol
+  JOIN pg_proc f ON f.prosecdef AND f.pronamespace = 'public'::regnamespace
+   AND coalesce(pol.qual, '') || ' ' || coalesce(pol.with_check, '') ~ ('\m' || f.proname || '\M')
+  WHERE f.proname <> ALL (v_policy_helpers);
+  IF v_unlisted IS NOT NULL THEN
+    RAISE EXCEPTION 'policies call definer function(s) not in the anon helper list: %', v_unlisted;
+  END IF;
+
   FOR r IN
-    SELECT p.oid, p.oid::regprocedure AS fn
+    SELECT p.oid, p.proname, p.oid::regprocedure AS fn
     FROM pg_proc p
     WHERE p.pronamespace = 'public'::regnamespace
       AND p.prosecdef
@@ -294,7 +326,12 @@ BEGIN
       EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', r.fn);
     END IF;
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', r.fn);
-    EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon', r.fn);
+    IF r.proname = ANY (v_policy_helpers) THEN
+      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO anon', r.fn);
+      EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC', r.fn);
+    ELSE
+      EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon', r.fn);
+    END IF;
   END LOOP;
 END;
 $$;
