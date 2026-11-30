@@ -46,17 +46,17 @@ function TenantHome() {
   const { data: company } = useCompanyProfile();
 
   return (
-    <div className="w-full px-4 sm:px-6 py-6 space-y-6 overflow-y-auto flex-1">
+    <div className="w-full px-4 sm:px-6 py-3 space-y-4 overflow-y-auto flex-1">
       {/* Premium Header */}
-      <div className="premium-hero rounded-3xl border border-border/60 px-6 sm:px-8 py-7 animate-fade-in relative overflow-hidden">
+      <div className="premium-hero rounded-2xl border border-border/60 px-5 sm:px-6 py-2.5 animate-fade-in relative overflow-hidden">
         <div className="absolute inset-0 pointer-events-none opacity-[0.04] bg-[radial-gradient(circle_at_1px_1px,_hsl(var(--foreground))_1px,_transparent_0)] [background-size:24px_24px]" />
         <div className="relative flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground truncate">
+            <h1 className="text-lg sm:text-xl font-bold tracking-tight text-foreground truncate">
               {greeting()}
               {appUser?.first_name ? `, ${appUser.first_name}` : ""}
             </h1>
-            <p className="text-sm text-muted-foreground mt-1 truncate">
+            <p className="text-xs text-muted-foreground mt-0.5 truncate">
               {company?.trading_name || "Your workspace"}
             </p>
           </div>

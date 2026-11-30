@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { WORKFLOW_BANDS, CROSS_BAND_EDGES, RAIL_EDGES, type WorkflowEdge } from "@/config/workflow";
+import { WORKFLOW_BANDS, CROSS_BAND_EDGES, REVEAL_EDGES, type WorkflowEdge } from "@/config/workflow";
 import { useConnectorGeometry } from "./useConnectorGeometry";
 import { WorkflowHoverProvider, useWorkflowHover } from "./WorkflowHoverContext";
 import WorkflowBandRow from "./WorkflowBandRow";
-import WorkflowRail from "./WorkflowRail";
+import { useFitToHeight } from "./useFitToHeight";
 
 const ALL_EDGES: WorkflowEdge[] = [
   ...WORKFLOW_BANDS.flatMap((band) => band.edges),
   ...CROSS_BAND_EDGES,
-  ...RAIL_EDGES,
+  ...REVEAL_EDGES,
 ];
+
+// Minimum space between bands; the fit hook adds to it on tall screens.
+const BAND_GAP = 24;
 
 const EDGE_BY_KEY = new Map(ALL_EDGES.map((e) => [`${e.from}->${e.to}`, e]));
 
@@ -26,18 +29,22 @@ export default function WorkflowCanvas() {
   }, []);
 
   const { paths, viewBox, registerRef } = useConnectorGeometry(containerRef, hideConnectors ? [] : ALL_EDGES);
+  // Desktop/tablet only: on phones the bands wrap into a tall stack and
+  // scrolling is the right behaviour.
+  const fit = useFitToHeight(!hideConnectors, WORKFLOW_BANDS.length - 1);
 
   return (
     <WorkflowHoverProvider edges={ALL_EDGES}>
-      <div ref={containerRef} className="relative min-w-0 flex-1">
-        {!hideConnectors && <ConnectorLayer paths={paths} viewBox={viewBox} />}
-        <div className="relative z-10 flex flex-col gap-6 lg:flex-row lg:items-start">
-          <div className="min-w-0 flex-1 space-y-16">
-            {WORKFLOW_BANDS.map((band) => (
-              <WorkflowBandRow key={band.id} band={band} registerRef={registerRef} />
-            ))}
+      <div ref={fit.outerRef} className="min-w-0 flex-1" style={fit.outerStyle}>
+        <div ref={fit.innerRef} style={fit.innerStyle}>
+          <div ref={containerRef} className="relative">
+            {!hideConnectors && <ConnectorLayer paths={paths} viewBox={viewBox} />}
+            <div className="relative z-10 flex flex-col" style={{ rowGap: BAND_GAP + fit.extraGap }}>
+              {WORKFLOW_BANDS.map((band) => (
+                <WorkflowBandRow key={band.id} band={band} registerRef={registerRef} />
+              ))}
+            </div>
           </div>
-          <WorkflowRail registerRef={registerRef} />
         </div>
       </div>
     </WorkflowHoverProvider>

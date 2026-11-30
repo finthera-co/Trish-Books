@@ -14,7 +14,7 @@ interface Props {
 
 const SIZE_CLASSES: Record<"sm" | "md", { chip: string; icon: string }> = {
   sm: { chip: "size-9", icon: "size-4" },
-  md: { chip: "size-11", icon: "size-5" },
+  md: { chip: "size-10", icon: "size-5" },
 };
 
 // Forwards a ref to the chip itself (not the icon+label stack around it) so

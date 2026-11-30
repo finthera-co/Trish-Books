@@ -17,10 +17,14 @@ import {
   AlertTriangle,
   BookOpen,
   Warehouse,
-  Settings,
   Landmark,
-  Banknote,
   Coins,
+  TrendingDown,
+  Scale,
+  BarChart3,
+  CalendarCheck,
+  FileSpreadsheet,
+  CheckCheck,
 } from "lucide-react";
 
 export interface WorkflowNode {
@@ -36,7 +40,10 @@ export interface WorkflowNode {
 export interface WorkflowEdge {
   from: string; // node id
   to: string; // node id
-  fromSide: "right" | "bottom";
+  /** "top" -> "top" draws an arc above the row, for a branch between two
+   *  non-adjacent nodes in the same band (a straight line would run behind
+   *  the nodes in between). */
+  fromSide: "right" | "bottom" | "top";
   toSide: "left" | "top";
   /** "trunk" = the backbone connecting one band's process into the next; renders
    *  bolder so the page reads as one continuous flow instead of separate bands.
@@ -54,19 +61,6 @@ export interface WorkflowBand {
   edges: WorkflowEdge[]; // intra-band edges only
 }
 
-export interface RailItem {
-  id: string; // stable, unique across the whole map — same id-space as WorkflowNode
-  label: string;
-  icon: LucideIcon;
-  path: string;
-  moduleId: string;
-}
-export interface RailGroup {
-  id: string;
-  label: string;
-  items: RailItem[];
-}
-
 // ─────────────────────────────────────────────────────────────────────────
 // moduleId note (CONFIRM 1): useSubscriptionLimits().isModuleAllowed(module)
 // is called elsewhere in the app (AppSidebar, NavRail) with a ROUTE PATH, not
@@ -78,61 +72,69 @@ export interface RailGroup {
 // route existed; it's inert since path === null already disables the tile.
 // ─────────────────────────────────────────────────────────────────────────
 
+// The map follows the accounting cycle in both directions. Top to bottom:
+// operational bands (purchases, sales, payroll) produce source documents,
+// Banking settles and proves cash, Accounting turns everything into ledgers,
+// statements and a closed period. Left to right: every band shares one set of
+// stage columns (master data -> documents -> settlement -> books -> reports
+// -> close), so every arrow — inside a band or across bands — points right or
+// straight down, never back.
 export const WORKFLOW_BANDS: WorkflowBand[] = [
   {
+    // Procure-to-pay: a PO commits the spend before the vendor bill arrives,
+    // the bill recognises the liability, payment settles it, aging reviews
+    // what is still owed.
     id: "purchases",
-    label: "PURCHASES",
+    label: "Purchases",
     accentVar: "var(--warning)",
     nodes: [
       { id: "vendors", label: "Vendors", icon: Store, path: "/accounting/vendors", moduleId: "/accounting/vendors", col: 1 },
-      { id: "enter-bills", label: "Enter Bills", icon: FileText, path: "/accounting/bills", moduleId: "/accounting/bills", col: 2 },
-      { id: "pay-bills", label: "Pay Bills", icon: CreditCard, path: "/accounting/bills?filter=unpaid", moduleId: "/accounting/bills", col: 3 },
-      // CONFIRM 2: /accounting/procurement no longer exists (Inventory feature
-      // removed this session) — rendered as a "Soon" tile rather than an
-      // invented route.
-      { id: "procurement", label: "Purchase Orders", icon: Package, path: null, moduleId: "/accounting/procurement", col: 4 },
+      // /accounting/procurement doesn't exist yet — "Soon" tile, not an invented route.
+      { id: "procurement", label: "Purchase Orders", icon: Package, path: null, moduleId: "/accounting/procurement", col: 2 },
+      { id: "enter-bills", label: "Enter Bills", icon: FileText, path: "/accounting/bills", moduleId: "/accounting/bills", col: 3 },
+      { id: "pay-bills", label: "Pay Bills", icon: CreditCard, path: "/accounting/bills?filter=unpaid", moduleId: "/accounting/bills", col: 4 },
       { id: "ap-aging", label: "AP Aging", icon: Calendar, path: "/accounting/ap-aging", moduleId: "/accounting/ap-aging", col: 5 },
     ],
     edges: [
-      { from: "vendors", to: "enter-bills", fromSide: "right", toSide: "left" },
-      { from: "enter-bills", to: "pay-bills", fromSide: "right", toSide: "left" },
+      { from: "vendors", to: "procurement", fromSide: "right", toSide: "left" },
       { from: "procurement", to: "enter-bills", fromSide: "right", toSide: "left" },
-      // Closes the loop so AP Aging isn't a disconnected tile off to the side.
+      { from: "enter-bills", to: "pay-bills", fromSide: "right", toSide: "left" },
       { from: "pay-bills", to: "ap-aging", fromSide: "right", toSide: "left" },
     ],
   },
   {
+    // Order-to-cash: quote, invoice (revenue recognised, IFRS 15), collect,
+    // and review what is still outstanding (IFRS 9 aging). Credit notes
+    // branch off invoices; items & taxes is set-up data.
     id: "sales",
-    label: "SALES",
+    label: "Sales",
     accentVar: "var(--success)",
     nodes: [
-      // CONFIRM 2: /accounting/customers doesn't exist — the real customers
-      // route is /sales/customers, so moduleId follows suit (was specified
-      // as "accounting" in the brief; corrected to match the real path).
       { id: "customers", label: "Customers", icon: Contact, path: "/sales/customers", moduleId: "/sales/customers", col: 1 },
       { id: "quotations", label: "Quotations", icon: ClipboardList, path: "/sales/quotes", moduleId: "/sales/quotes", col: 2 },
       { id: "create-invoice", label: "Create Invoice", icon: Wallet, path: "/sales/invoices/new", moduleId: "/sales/invoices/new", col: 3, emphasis: true },
-      { id: "receive-payment", label: "Receive Payment", icon: CreditCard, path: "/accounting/receive-payment", moduleId: "/accounting/receive-payment", col: 4 },
-      { id: "invoices", label: "Invoices", icon: Receipt, path: "/sales/invoices", moduleId: "/sales/invoices", col: 5 },
-      { id: "credit-notes", label: "Credit Notes", icon: RefreshCw, path: "/accounting/credit-notes", moduleId: "/accounting/credit-notes", col: 6 },
-      { id: "ar-aging", label: "AR Aging", icon: Calendar, path: "/accounting/ar-aging", moduleId: "/accounting/ar-aging", col: 7 },
+      { id: "invoices", label: "Invoices", icon: Receipt, path: "/sales/invoices", moduleId: "/sales/invoices", col: 4 },
+      { id: "receive-payment", label: "Receive Payment", icon: CreditCard, path: "/accounting/receive-payment", moduleId: "/accounting/receive-payment", col: 5 },
+      { id: "ar-aging", label: "AR Aging", icon: Calendar, path: "/accounting/ar-aging", moduleId: "/accounting/ar-aging", col: 6 },
+      { id: "credit-notes", label: "Credit Notes", icon: RefreshCw, path: "/accounting/credit-notes", moduleId: "/accounting/credit-notes", col: 7 },
+      // Set-up data used on quote and invoice lines — a reference list, not a
+      // step in the chain, so it carries no arrow.
       { id: "products-taxes", label: "Items & Taxes", icon: Box, path: "/sales/products-taxes", moduleId: "/sales/products-taxes", col: 8 },
     ],
     edges: [
       { from: "customers", to: "quotations", fromSide: "right", toSide: "left" },
       { from: "quotations", to: "create-invoice", fromSide: "right", toSide: "left" },
-      { from: "create-invoice", to: "receive-payment", fromSide: "right", toSide: "left" },
-      // Bridges the "sell" chain into the "collect / adjust / report" chain so
-      // the whole band is one continuous line instead of two separate islands.
-      { from: "receive-payment", to: "invoices", fromSide: "right", toSide: "left" },
-      { from: "invoices", to: "credit-notes", fromSide: "right", toSide: "left" },
-      { from: "credit-notes", to: "ar-aging", fromSide: "right", toSide: "left" },
-      { from: "ar-aging", to: "products-taxes", fromSide: "right", toSide: "left" },
+      { from: "create-invoice", to: "invoices", fromSide: "right", toSide: "left" },
+      { from: "invoices", to: "receive-payment", fromSide: "right", toSide: "left" },
+      { from: "receive-payment", to: "ar-aging", fromSide: "right", toSide: "left" },
+      // A credit note is raised against an invoice — a branch off the
+      // invoice, not a step before payment.
+      { from: "invoices", to: "credit-notes", fromSide: "top", toSide: "top" },
     ],
   },
   {
     id: "employees",
-    label: "EMPLOYEES",
+    label: "Employees",
     accentVar: "var(--info)",
     nodes: [
       { id: "employees", label: "Employees", icon: UserCheck, path: "/payroll/employees", moduleId: "/payroll/employees", col: 1 },
@@ -146,59 +148,82 @@ export const WORKFLOW_BANDS: WorkflowBand[] = [
       { from: "run-payroll", to: "payroll-liabilities", fromSide: "right", toSide: "left" },
     ],
   },
-];
-
-// The backbone of the whole canvas: each band's primary process chain feeds
-// into the next band's, so Purchases -> Sales -> Employees reads as one
-// continuous flow top-to-bottom rather than three separate diagrams. Source
-// nodes are each band's natural terminus (the end of its core chain), not
-// necessarily its rightmost column — e.g. AP Aging is a side report off
-// Purchases, so the trunk still leaves from Pay Bills.
-export const CROSS_BAND_EDGES: WorkflowEdge[] = [
-  { from: "pay-bills", to: "customers", fromSide: "bottom", toSide: "top", weight: "trunk" },
-  // Cash collected from customers is what funds payroll — the natural link
-  // from the end of the core Sales chain into the start of Employees.
-  { from: "receive-payment", to: "employees", fromSide: "bottom", toSide: "top", weight: "trunk" },
-];
-
-export const WORKFLOW_RAILS: RailGroup[] = [
   {
-    id: "company",
-    label: "Company",
-    items: [
-      { id: "coa", label: "Chart of Accounts", icon: BookOpen, path: "/accounting/accounts", moduleId: "/accounting/accounts" },
-      { id: "journal-entries", label: "Journal Entries", icon: FileText, path: "/accounting/journals", moduleId: "/accounting/journals" },
-      { id: "general-ledger", label: "General Ledger", icon: Receipt, path: "/accounting/ledger", moduleId: "/accounting/ledger" },
-      { id: "trial-balance", label: "Trial Balance", icon: FileText, path: "/accounting/trial-balance", moduleId: "/accounting/trial-balance" },
-      { id: "fiscal-periods", label: "Fiscal Periods", icon: Calendar, path: "/accounting/fiscal-periods", moduleId: "/accounting/fiscal-periods" },
-      // CONFIRM 2: /accounting/inventory no longer exists — the Inventory
-      // feature was removed this session, not just this one route, so the
-      // item is dropped from the rail rather than rendered disabled.
-      { id: "fixed-assets", label: "Fixed Assets", icon: Warehouse, path: "/assets/register", moduleId: "/assets/register" },
-      { id: "rail-settings", label: "Settings", icon: Settings, path: "/settings/general", moduleId: "/settings/general" },
-    ],
-  },
-  {
+    // Cash: two chains. Bank -> petty cash float -> replenishment, and
+    // cheque payment -> bank statement -> reconciliation.
     id: "banking",
     label: "Banking",
-    items: [
-      { id: "bank-cards", label: "Bank & Cards", icon: Landmark, path: "/accounting/bank-accounts", moduleId: "/accounting/bank-accounts" },
-      { id: "reconcile", label: "Reconcile", icon: Banknote, path: "/banking/reconciliation", moduleId: "/banking/reconciliation" },
-      { id: "write-checks", label: "Write Checks", icon: FileText, path: "/banking/write-checks", moduleId: "/banking/write-checks" },
-      { id: "petty-cash", label: "Petty Cash", icon: Coins, path: "/banking/petty-cash", moduleId: "/banking/petty-cash" },
-      { id: "replenishments", label: "Replenishments", icon: RefreshCw, path: "/banking/petty-cash/replenishments", moduleId: "/banking/petty-cash/replenishments" },
+    accentVar: "var(--flow-banking)",
+    nodes: [
+      { id: "bank-cards", label: "Bank & Cards", icon: Landmark, path: "/accounting/bank-accounts", moduleId: "/accounting/bank-accounts", col: 1 },
+      { id: "petty-cash", label: "Petty Cash", icon: Coins, path: "/banking/petty-cash", moduleId: "/banking/petty-cash", col: 2 },
+      { id: "replenishments", label: "Replenish Float", icon: RefreshCw, path: "/banking/petty-cash/replenishments", moduleId: "/banking/petty-cash/replenishments", col: 3 },
+      { id: "write-checks", label: "Write Checks", icon: FileText, path: "/banking/write-checks", moduleId: "/banking/write-checks", col: 4 },
+      { id: "statement-import", label: "Import Statement", icon: FileSpreadsheet, path: "/banking/statement-import", moduleId: "/banking/statement-import", col: 5 },
+      { id: "reconcile", label: "Reconcile", icon: CheckCheck, path: "/banking/reconciliation", moduleId: "/banking/reconciliation", col: 6, emphasis: true },
+    ],
+    edges: [
+      // Imprest system: the bank funds the float, vouchers spend it, a
+      // replenishment from the bank restores it.
+      { from: "bank-cards", to: "petty-cash", fromSide: "right", toSide: "left" },
+      { from: "petty-cash", to: "replenishments", fromSide: "right", toSide: "left" },
+      // Payments drawn on the bank clear through the statement, which is
+      // imported and reconciled to the ledger.
+      { from: "write-checks", to: "statement-import", fromSide: "right", toSide: "left" },
+      { from: "statement-import", to: "reconcile", fromSide: "right", toSide: "left" },
+    ],
+  },
+  {
+    // Record-to-report: chart of accounts and the fixed asset register are
+    // the master data; depreciation (IAS 16) and manual entries post through
+    // journals into the general ledger, the trial balance proves debits =
+    // credits, the statements (IAS 1) are drawn from it, and the period is
+    // closed so nothing posts into it afterwards.
+    id: "accounting",
+    label: "Accounting",
+    accentVar: "var(--flow-accounting)",
+    nodes: [
+      { id: "coa", label: "Chart of Accounts", icon: BookOpen, path: "/accounting/accounts", moduleId: "/accounting/accounts", col: 1 },
+      { id: "asset-register", label: "Fixed Assets", icon: Warehouse, path: "/assets/register", moduleId: "/assets/register", col: 3 },
+      { id: "depreciation", label: "Depreciation", icon: TrendingDown, path: "/assets/depreciation", moduleId: "/assets/depreciation", col: 4 },
+      { id: "journal-entries", label: "Journal Entries", icon: FileText, path: "/accounting/journals", moduleId: "/accounting/journals", col: 5 },
+      { id: "general-ledger", label: "General Ledger", icon: Receipt, path: "/accounting/ledger", moduleId: "/accounting/ledger", col: 6 },
+      { id: "trial-balance", label: "Trial Balance", icon: Scale, path: "/accounting/trial-balance", moduleId: "/accounting/trial-balance", col: 7 },
+      { id: "financial-statements", label: "Financial Statements", icon: BarChart3, path: "/reports/financial", moduleId: "/reports/financial", col: 8, emphasis: true },
+      { id: "fiscal-periods", label: "Close Period", icon: CalendarCheck, path: "/accounting/fiscal-periods", moduleId: "/accounting/fiscal-periods", col: 9 },
+    ],
+    edges: [
+      { from: "coa", to: "asset-register", fromSide: "right", toSide: "left" },
+      { from: "asset-register", to: "depreciation", fromSide: "right", toSide: "left" },
+      { from: "depreciation", to: "journal-entries", fromSide: "right", toSide: "left" },
+      { from: "journal-entries", to: "general-ledger", fromSide: "right", toSide: "left" },
+      { from: "general-ledger", to: "trial-balance", fromSide: "right", toSide: "left" },
+      { from: "trial-balance", to: "financial-statements", fromSide: "right", toSide: "left" },
+      { from: "financial-statements", to: "fiscal-periods", fromSide: "right", toSide: "left" },
     ],
   },
 ];
 
-// Ties the utility rail into the same graph as the process bands — invisible
-// by default (weight: "reveal"), drawn only when hovering one of the two
-// endpoints, so the page shows "this step also touches the ledger/bank" on
-// demand without cluttering the default view with a dozen permanent lines.
-export const RAIL_EDGES: WorkflowEdge[] = [
-  { from: "enter-bills", to: "journal-entries", fromSide: "right", toSide: "left", weight: "reveal" },
-  { from: "create-invoice", to: "journal-entries", fromSide: "right", toSide: "left", weight: "reveal" },
-  { from: "run-payroll", to: "journal-entries", fromSide: "right", toSide: "left", weight: "reveal" },
-  { from: "pay-bills", to: "reconcile", fromSide: "right", toSide: "left", weight: "reveal" },
-  { from: "receive-payment", to: "reconcile", fromSide: "right", toSide: "left", weight: "reveal" },
+// The operational bands (purchases, sales, payroll) run in parallel — none
+// feeds the next — so the only always-on cross-band line is the control
+// that gates the books: the bank must be reconciled before the trial
+// balance is relied on and the period closed.
+export const CROSS_BAND_EDGES: WorkflowEdge[] = [
+  { from: "reconcile", to: "trial-balance", fromSide: "bottom", toSide: "top", weight: "trunk" },
+];
+
+// Secondary links, drawn only while hovering an endpoint so the default view
+// stays clean. Settlement: bill payments, customer receipts and statutory
+// remittances clear through the bank and are matched in the reconciliation.
+// Posting: each subledger posts to the general ledger, as does an imported
+// statement. Capital bills go to the asset register (IAS 16).
+export const REVEAL_EDGES: WorkflowEdge[] = [
+  { from: "pay-bills", to: "reconcile", fromSide: "bottom", toSide: "top", weight: "reveal" },
+  { from: "receive-payment", to: "reconcile", fromSide: "bottom", toSide: "top", weight: "reveal" },
+  { from: "payroll-liabilities", to: "reconcile", fromSide: "bottom", toSide: "top", weight: "reveal" },
+  { from: "enter-bills", to: "asset-register", fromSide: "bottom", toSide: "top", weight: "reveal" },
+  { from: "enter-bills", to: "general-ledger", fromSide: "bottom", toSide: "top", weight: "reveal" },
+  { from: "create-invoice", to: "general-ledger", fromSide: "bottom", toSide: "top", weight: "reveal" },
+  { from: "run-payroll", to: "general-ledger", fromSide: "bottom", toSide: "top", weight: "reveal" },
+  { from: "statement-import", to: "general-ledger", fromSide: "bottom", toSide: "top", weight: "reveal" },
 ];
