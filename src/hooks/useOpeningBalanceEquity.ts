@@ -165,7 +165,8 @@ export function useVoidOBEJournalEntry() {
           .eq("tenant_id", appUser.tenant_id);
       }
 
-      // 5. Delete orphan accounts/sub-accounts created from OBE (if no other dependencies)
+      // 5. Deactivate orphan accounts/sub-accounts created from OBE (if no other dependencies).
+      //    Ledgers are never deleted — DELETE on accounts is revoked platform-wide.
       for (const accountId of accountIds) {
         const { data: account } = await supabase
           .from("accounts")
@@ -195,10 +196,10 @@ export function useVoidOBEJournalEntry() {
           const hasOtherDeps = (otherJournalLines || 0) > 0 || (transactions || 0) > 0 || (children || 0) > 0;
 
           if (!hasOtherDeps) {
-            // Safe to delete — orphan account created from OBE with no other use
+            // Orphan account created from OBE with no other use — make it inactive
             await supabase
               .from("accounts")
-              .delete()
+              .update({ is_active: false })
               .eq("id", accountId)
               .eq("tenant_id", appUser.tenant_id);
           }

@@ -1,4 +1,4 @@
-import { Plus, Search, Download, BookOpen, ChevronRight, Edit2, Power, Trash2, LayoutList, LayoutGrid, Lock, ShieldCheck } from "lucide-react";
+import { Plus, Search, Download, BookOpen, ChevronRight, Edit2, Power, LayoutList, LayoutGrid, Lock, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
@@ -16,7 +16,6 @@ import {
 import AccountForm from "@/components/chart-of-accounts/AccountForm";
 import { usePersistedFormState } from "@/hooks/usePersistedFormState";
 import COAHealthCheck from "@/components/chart-of-accounts/COAHealthCheck";
-import DeleteAccountDialog from "@/components/chart-of-accounts/DeleteAccountDialog";
 import AccountContextMenu from "@/components/chart-of-accounts/AccountContextMenu";
 import AccountTransactionsSheet from "@/components/chart-of-accounts/AccountTransactionsSheet";
 import SetOpeningBalanceDialog from "@/components/chart-of-accounts/SetOpeningBalanceDialog";
@@ -55,7 +54,6 @@ import {
   getModuleLabel,
   canCreateChildUnder,
   canEditAccountType,
-  canDeleteAccount,
   type MappableAccount,
 } from "@/lib/accountMappingEngine";
 
@@ -85,7 +83,6 @@ export interface Account {
 interface AccountRowActions {
   onEdit: (a: Account) => void;
   onToggleActive: (a: Account) => void;
-  onDelete: (a: Account) => void;
   onGenerateReport: (a: Account) => void;
   onViewTransactions: (a: Account) => void;
   onAddChild: (a: Account) => void;
@@ -410,15 +407,6 @@ function AccountRow({
                     >
                       <Power className="w-3.5 h-3.5" />
                     </button>
-                    {!(account as any).is_system && (
-                      <button
-                        onClick={() => actions.onDelete(account)}
-                        className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-destructive"
-                        title="Delete"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
                   </>
                 )}
               </div>
@@ -430,7 +418,6 @@ function AccountRow({
           accountsMap={accountsMap}
           canEdit={canEdit}
           onEdit={actions.onEdit}
-          onDelete={actions.onDelete}
           onToggleActive={actions.onToggleActive}
           onGenerateReport={actions.onGenerateReport}
           onViewTransactions={actions.onViewTransactions}
@@ -583,11 +570,6 @@ function FlatAccountRow({
                   >
                     <Power className="w-3.5 h-3.5" />
                   </button>
-                  {!(account as any).is_system && (
-                    <button onClick={() => actions.onDelete(account)} className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-destructive" title="Delete">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
                 </>
               )}
             </div>
@@ -599,7 +581,6 @@ function FlatAccountRow({
         accountsMap={accountsMap}
         canEdit={canEdit}
         onEdit={actions.onEdit}
-        onDelete={actions.onDelete}
         onToggleActive={actions.onToggleActive}
         onGenerateReport={actions.onGenerateReport}
         onViewTransactions={actions.onViewTransactions}
@@ -799,7 +780,6 @@ export default function ChartOfAccounts() {
     setFormOpen(true);
   };
 
-  const [deleteAccount, setDeleteAccount] = useState<Account | null>(null);
   const [viewTransactionsAccount, setViewTransactionsAccount] = useState<Account | null>(null);
   const [openingBalanceAccount, setOpeningBalanceAccount] = useState<Account | null>(null);
   const [moveAccount, setMoveAccount] = useState<Account | null>(null);
@@ -1080,7 +1060,6 @@ export default function ChartOfAccounts() {
   const accountRowActions: AccountRowActions = {
     onEdit: (a) => setEditAccount(a),
     onToggleActive: handleToggleActive,
-    onDelete: (a) => setDeleteAccount(a),
     onGenerateReport: (a) => navigate(`/accounting/accounts/${a.id}/report`),
     onViewTransactions: (a) => setViewTransactionsAccount(a),
     onAddChild: handleAddChild,
@@ -1295,14 +1274,6 @@ export default function ChartOfAccounts() {
           }}
         />
       )}
-
-      {/* Delete dialog */}
-      <DeleteAccountDialog
-        open={!!deleteAccount}
-        onOpenChange={(open) => { if (!open) setDeleteAccount(null); }}
-        account={deleteAccount}
-        allAccounts={(accounts as Account[]) || []}
-      />
 
       {/* View Transactions slide-over */}
       <AccountTransactionsSheet

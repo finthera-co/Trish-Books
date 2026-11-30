@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { BookOpen, List, ExternalLink, Edit2, PenLine, Plus, Power, Trash2, DollarSign, FolderInput, Copy, History, Download, FileText } from "lucide-react";
+import { BookOpen, List, ExternalLink, Edit2, PenLine, Plus, Power, DollarSign, FolderInput, Copy, History, Download, FileText } from "lucide-react";
 import {
   ContextMenuContent,
   ContextMenuItem,
@@ -37,7 +37,6 @@ interface AccountContextMenuProps<T extends AccountLike> {
   accountsMap: Map<string, MappableAccount>;
   canEdit?: boolean;
   onEdit: (account: T) => void;
-  onDelete: (account: T) => void;
   onToggleActive: (account: T) => void;
   onGenerateReport: (account: T) => void;
   onViewTransactions: (account: T) => void;
@@ -58,9 +57,9 @@ interface AccountContextMenuProps<T extends AccountLike> {
  * (FlatAccountRow).
  *
  * Phase 1: navigation (Open Ledger, View Transactions) plus the existing
- * Edit/Add-child/Deactivate/Delete actions, now all consistently gated behind
- * `canEdit` (previously Edit/Delete were reachable via right-click even
- * without edit permission).
+ * Edit/Add-child/Deactivate actions, now all consistently gated behind
+ * `canEdit`. There is deliberately no Delete: ledgers can only be made
+ * inactive (DELETE on accounts is revoked at the database level).
  *
  * Phase 2: Run Report / Quick Create submenus and Enter Journal Entry. These
  * are gated by their own target-module permission (journals/sales/banking),
@@ -82,7 +81,6 @@ export default function AccountContextMenu<T extends AccountLike>({
   accountsMap,
   canEdit,
   onEdit,
-  onDelete,
   onToggleActive,
   onGenerateReport,
   onViewTransactions,
@@ -234,9 +232,6 @@ export default function AccountContextMenu<T extends AccountLike>({
               <ContextMenuSeparator />
               <ContextMenuItem onClick={() => onToggleActive(account)}>
                 <Power className="w-4 h-4 mr-2" /> {account.is_active ? "Make Inactive" : "Activate"}
-              </ContextMenuItem>
-              <ContextMenuItem onClick={() => onDelete(account)} className="text-destructive focus:text-destructive">
-                <Trash2 className="w-4 h-4 mr-2" /> Delete Account
               </ContextMenuItem>
             </>
           )}
