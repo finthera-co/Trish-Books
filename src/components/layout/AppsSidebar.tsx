@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { ArrowLeft, Lock, Pin, PinOff, BookmarkPlus, BookmarkCheck } from "lucide-react";
+import { ArrowLeft, Lock, BookmarkPlus, BookmarkCheck } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
@@ -13,15 +13,20 @@ import type { ModuleConfig } from "@/components/layout/ModuleLayout";
 
 interface AppsSidebarProps {
   config: ModuleConfig;
+  /** Called after any link in the panel is followed (closes the rail flyout). */
+  onNavigate?: () => void;
+  /** Reports when an item's right-click menu opens/closes. That menu renders
+   *  in a portal outside the panel, so the hover flyout must stay open while
+   *  it is up or the menu would unmount the moment the pointer moves onto it. */
+  onMenuOpenChange?: (open: boolean) => void;
 }
 
-export default function AppsSidebar({ config }: AppsSidebarProps) {
+/** The active module's navigation, rendered inside the NavRail hover flyout. */
+export default function AppsSidebar({ config, onNavigate, onMenuOpenChange }: AppsSidebarProps) {
   const navigate = useNavigate();
   const location = useLocation();
   const { isCompanyAdmin } = useAuth();
   const { isModuleAllowed, planName } = useSubscriptionLimits();
-  const sidebarPinned = useNavStore((s) => s.sidebarPinned);
-  const setSidebarPinned = useNavStore((s) => s.setSidebarPinned);
   const bookmarks = useNavStore((s) => s.bookmarks);
   const addBookmark = useNavStore((s) => s.addBookmark);
   const removeBookmark = useNavStore((s) => s.removeBookmark);
@@ -64,12 +69,15 @@ export default function AppsSidebar({ config }: AppsSidebarProps) {
   return (
     <aside
       aria-label={`${config.label} navigation`}
-      className="hidden md:flex w-56 shrink-0 flex-col bg-card border-r border-border overflow-hidden"
+      className="flex w-60 max-h-[calc(100vh-6rem)] flex-col overflow-hidden"
     >
       <div className="p-3 border-b border-border">
         <button
           type="button"
-          onClick={() => navigate("/home")}
+          onClick={() => {
+            navigate("/home");
+            onNavigate?.();
+          }}
           className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors duration-200"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
@@ -113,10 +121,11 @@ export default function AppsSidebar({ config }: AppsSidebarProps) {
                 const itemBookmarked = bookmarks.includes(item.path);
                 const isActive = item.path === activePath;
                 return (
-                  <ContextMenu key={item.path}>
+                  <ContextMenu key={item.path} onOpenChange={onMenuOpenChange}>
                     <ContextMenuTrigger asChild>
                       <Link
                         to={item.path}
+                        onClick={onNavigate}
                         aria-current={isActive ? "page" : undefined}
                         className={cn(
                           "flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-foreground transition-all duration-200 hover:bg-muted",
@@ -148,15 +157,7 @@ export default function AppsSidebar({ config }: AppsSidebarProps) {
         ))}
       </nav>
 
-      <div className="border-t border-border p-2 space-y-0.5">
-        <button
-          type="button"
-          onClick={() => setSidebarPinned(!sidebarPinned)}
-          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors duration-200"
-        >
-          {sidebarPinned ? <PinOff className="w-3.5 h-3.5 shrink-0" /> : <Pin className="w-3.5 h-3.5 shrink-0" />}
-          {sidebarPinned ? "Unpin sidebar" : "Pin sidebar"}
-        </button>
+      <div className="border-t border-border p-2">
         <button
           type="button"
           onClick={() => handleToggleBookmark(url, isBookmarked)}

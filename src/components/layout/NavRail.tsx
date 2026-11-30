@@ -1,21 +1,16 @@
 import { forwardRef, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { LayoutDashboard, Bookmark, Grid3X3, BarChart3, Settings, HelpCircle, Lock, X, Pin } from "lucide-react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { LayoutDashboard, PanelLeftOpen, Bookmark, BarChart3, Settings, HelpCircle, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { MODULE_CONFIGS } from "@/config/modules";
 import { matchNavItem, allNavItems } from "@/lib/navMatch";
-import { useNavStore, MAX_PINNED_MODULES } from "@/stores/useNavStore";
+import { useNavStore } from "@/stores/useNavStore";
 import { useSubscriptionLimits } from "@/hooks/useSubscriptionLimits";
+import AppsSidebar from "./AppsSidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /** Modules that always have their own button on the rail. */
 const FIXED_RAIL_MODULES = new Set(["reports", "tenantAdmin"]);
-
-const APP_GROUPS: { label: string; moduleIds: string[] }[] = [
-  { label: "Core", moduleIds: ["accounting", "sales", "banking", "expenses"] },
-  { label: "Operations", moduleIds: ["payroll", "assets"] },
-  { label: "Reports & admin", moduleIds: ["reports", "tenantAdmin"] },
-];
 
 export default function NavRail() {
   const navigate = useNavigate();
@@ -27,11 +22,6 @@ export default function NavRail() {
   const pinned = pinnedModules
     .map((id) => MODULE_CONFIGS[id])
     .filter((m): m is NonNullable<typeof m> => !!m && isModuleAllowed(m.basePath));
-
-  // Reports and Settings have permanent buttons at the bottom of the rail, so
-  // pinning either one must not render it a second time in the pinned strip.
-  const pinnedIds = new Set(pinned.map((m) => m.id));
-  const railModuleIds = new Set([...pinnedIds, "reports", "tenantAdmin"]);
 
   return (
     <nav
@@ -48,9 +38,9 @@ export default function NavRail() {
         }}
       />
 
-      <RailBookmarks />
+      <RailModuleNav />
 
-      <RailAllApps railModuleIds={railModuleIds} />
+      <RailBookmarks />
 
       {pinned.some((m) => !FIXED_RAIL_MODULES.has(m.id)) && (
         <div className="w-6 h-px bg-sidebar-border mx-auto my-1" />
@@ -191,6 +181,127 @@ function RailFlyout({ icon, label, active, open, setOpen, panelClassName, childr
   );
 }
 
+/** Delay before a hover-opened panel closes, so the pointer can cross the gap. */
+const HOVER_CLOSE_DELAY_MS = 250;
+
+/**
+ * The active module's navigation (formerly a fixed sidebar column). Hovering
+ * the rail button opens it; moving off the button+panel closes it after a
+ * short grace period. Clicking the button (or ⌘B) opens it "sticky" — it then
+ * stays until an outside click, Escape, a second click or a navigation — which
+ * is the keyboard / touch route, since those have no hover.
+ */
+function RailModuleNav() {
+  const location = useLocation();
+  const activeModule = useNavStore((s) => s.activeModule);
+  const open = useNavStore((s) => s.moduleNavOpen);
+  const setOpen = useNavStore((s) => s.setModuleNavOpen);
+  const config = activeModule ? MODULE_CONFIGS[activeModule] : null;
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const closeTimer = useRef<number | null>(null);
+  const openedByHover = useRef(false);
+  const menuOpen = useRef(false);
+
+  const cancelClose = () => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  };
+
+  const close = () => {
+    cancelClose();
+    openedByHover.current = false;
+    menuOpen.current = false;
+    setOpen(false);
+  };
+
+  // Any navigation closes the panel.
+  useEffect(() => {
+    close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname, location.search]);
+
+  useEffect(() => cancelClose, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      // Clicks inside an item's portalled right-click menu are not "outside".
+      if (menuOpen.current) return;
+      if (!containerRef.current?.contains(e.target as Node)) close();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || menuOpen.current) return;
+      close();
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  if (!config) return null;
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative"
+      onMouseEnter={() => {
+        cancelClose();
+        if (!open) {
+          openedByHover.current = true;
+          setOpen(true);
+        }
+      }}
+      onMouseLeave={() => {
+        if (!openedByHover.current || menuOpen.current) return;
+        cancelClose();
+        closeTimer.current = window.setTimeout(close, HOVER_CLOSE_DELAY_MS);
+      }}
+    >
+      <RailButton
+        ref={buttonRef}
+        icon={PanelLeftOpen}
+        label={`${config.label} menu`}
+        expanded={open}
+        onClick={() => {
+          cancelClose();
+          if (open && !openedByHover.current) {
+            close();
+          } else {
+            // A click while hover-open pins it, so it survives the pointer leaving.
+            openedByHover.current = false;
+            setOpen(true);
+          }
+        }}
+      />
+      {open && (
+        // pl-3 is a transparent bridge between the button and the card, so the
+        // pointer never "leaves" while travelling across the rail's edge.
+        <div className="absolute left-full top-0 z-50 pl-3">
+          <div className="bg-card border border-border rounded-xl shadow-xl overflow-hidden">
+            <AppsSidebar
+              config={config}
+              onNavigate={close}
+              onMenuOpenChange={(isOpen) => {
+                menuOpen.current = isOpen;
+                if (isOpen) cancelClose();
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface BookmarkDisplay {
   label: string;
   icon: React.ElementType;
@@ -268,100 +379,6 @@ function RailBookmarks() {
       <div className="border-t border-border px-3.5 py-2">
         <p className="text-[10px] text-muted-foreground">Tip: press Ctrl+D to bookmark the current page</p>
       </div>
-    </RailFlyout>
-  );
-}
-
-function RailAllApps({ railModuleIds }: { railModuleIds: Set<string> }) {
-  const navigate = useNavigate();
-  const open = useNavStore((s) => s.allAppsOpen);
-  const setOpen = useNavStore((s) => s.setAllAppsOpen);
-  const setActiveModule = useNavStore((s) => s.setActiveModule);
-  const activeModule = useNavStore((s) => s.activeModule);
-  const pinnedModules = useNavStore((s) => s.pinnedModules);
-  const togglePinnedModule = useNavStore((s) => s.togglePinnedModule);
-  const { isModuleAllowed, planName } = useSubscriptionLimits();
-
-  const handleSelect = (id: string, basePath: string) => {
-    setActiveModule(id);
-    navigate(basePath);
-    setOpen(false);
-  };
-
-  return (
-    <RailFlyout
-      icon={Grid3X3}
-      label="All apps"
-      active={activeModule !== null && !railModuleIds.has(activeModule)}
-      open={open}
-      setOpen={setOpen}
-      panelClassName="w-64 max-h-[calc(100vh-8rem)] overflow-y-auto py-1.5"
-    >
-      {APP_GROUPS.map((group) => {
-            const modules = group.moduleIds
-              .map((id) => MODULE_CONFIGS[id])
-              .filter((m): m is NonNullable<typeof m> => !!m);
-            if (modules.length === 0) return null;
-            return (
-              <div key={group.label} className="py-1">
-                <p className="px-3.5 pb-1 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-                  {group.label}
-                </p>
-                {modules.map((mod) => {
-                  const allowed = isModuleAllowed(mod.basePath);
-                  const pinned = pinnedModules.includes(mod.id);
-                  const pinDisabled = !pinned && pinnedModules.length >= MAX_PINNED_MODULES;
-                  return (
-                    <Tooltip key={mod.id}>
-                      <TooltipTrigger asChild>
-                        <div
-                          className={cn(
-                            "w-full flex items-center gap-2.5 px-3.5 py-2 text-sm text-left transition-colors group",
-                            allowed ? "text-foreground hover:bg-muted/60" : "text-muted-foreground/50",
-                          )}
-                        >
-                          <button
-                            type="button"
-                            disabled={!allowed}
-                            onClick={() => allowed && handleSelect(mod.id, mod.basePath)}
-                            className={cn("flex items-center gap-2.5 flex-1 min-w-0", !allowed && "cursor-not-allowed")}
-                          >
-                            <div className={cn("w-6 h-6 rounded-md flex items-center justify-center shrink-0", mod.color)}>
-                              <mod.icon className="w-3.5 h-3.5 text-primary-foreground" />
-                            </div>
-                            <span className="truncate flex-1 text-left">{mod.label}</span>
-                          </button>
-                          {!allowed && <Lock className="w-3 h-3 shrink-0" />}
-                          {allowed && (
-                            <button
-                              type="button"
-                              disabled={pinDisabled}
-                              onClick={() => togglePinnedModule(mod.id)}
-                              aria-label={pinned ? `Unpin ${mod.label}` : `Pin ${mod.label}`}
-                              className={cn(
-                                "shrink-0 p-1 rounded-md transition-opacity",
-                                pinned
-                                  ? "text-primary opacity-100 hover:bg-primary/10"
-                                  : "opacity-0 group-hover:opacity-100 text-muted-foreground hover:bg-muted",
-                                pinDisabled && "opacity-0 group-hover:opacity-40 cursor-not-allowed",
-                              )}
-                            >
-                              {pinned ? <Pin className="w-3 h-3 fill-current" /> : <Pin className="w-3 h-3" />}
-                            </button>
-                          )}
-                        </div>
-                      </TooltipTrigger>
-                      {!allowed && (
-                        <TooltipContent side="right">
-                          Upgrade from <strong>{planName}</strong> to access
-                        </TooltipContent>
-                      )}
-                    </Tooltip>
-                  );
-                })}
-              </div>
-            );
-          })}
     </RailFlyout>
   );
 }

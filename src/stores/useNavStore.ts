@@ -91,8 +91,9 @@ interface NavState {
   pinnedModules: string[];
   togglePinnedModule: (id: string) => void;
 
-  sidebarPinned: boolean;
-  setSidebarPinned: (pinned: boolean) => void;
+  /** The active module's navigation flyout on the rail (hover / ⌘B). */
+  moduleNavOpen: boolean;
+  setModuleNavOpen: (open: boolean) => void;
 
   shortcutsDialogOpen: boolean;
   setShortcutsDialogOpen: (open: boolean) => void;
@@ -147,8 +148,8 @@ export const useNavStore = create<NavState>((set, get) => ({
     set({ pinnedModules: next });
   },
 
-  sidebarPinned: true,
-  setSidebarPinned: (pinned) => set({ sidebarPinned: pinned }),
+  moduleNavOpen: false,
+  setModuleNavOpen: (open) => set({ moduleNavOpen: open }),
 
   shortcutsDialogOpen: false,
   setShortcutsDialogOpen: (open) => set({ shortcutsDialogOpen: open }),

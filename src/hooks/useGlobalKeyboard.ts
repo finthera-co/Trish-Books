@@ -31,8 +31,8 @@ export function useGlobalKeyboard() {
   const bookmarks = useNavStore((s) => s.bookmarks);
   const addBookmark = useNavStore((s) => s.addBookmark);
   const removeBookmark = useNavStore((s) => s.removeBookmark);
-  const sidebarPinned = useNavStore((s) => s.sidebarPinned);
-  const setSidebarPinned = useNavStore((s) => s.setSidebarPinned);
+  const moduleNavOpen = useNavStore((s) => s.moduleNavOpen);
+  const setModuleNavOpen = useNavStore((s) => s.setModuleNavOpen);
   const setShortcutsDialogOpen = useNavStore((s) => s.setShortcutsDialogOpen);
   const setCreateMenuOpen = useNavStore((s) => s.setCreateMenuOpen);
   const setActiveModule = useNavStore((s) => s.setActiveModule);
@@ -75,7 +75,7 @@ export function useGlobalKeyboard() {
 
       if (mod && e.key.toLowerCase() === "b") {
         e.preventDefault();
-        setSidebarPinned(!sidebarPinned);
+        setModuleNavOpen(!moduleNavOpen);
         return;
       }
 
@@ -116,5 +116,5 @@ export function useGlobalKeyboard() {
       document.removeEventListener("keydown", handler);
       clearGoState();
     };
-  }, [navigate, addBookmark, removeBookmark, sidebarPinned, setSidebarPinned, setShortcutsDialogOpen, setCreateMenuOpen, setActiveModule]);
+  }, [navigate, addBookmark, removeBookmark, moduleNavOpen, setModuleNavOpen, setShortcutsDialogOpen, setCreateMenuOpen, setActiveModule]);
 }

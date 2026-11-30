@@ -19,7 +19,7 @@ const GROUPS: { heading: string; shortcuts: { keys: string[]; description: strin
     shortcuts: [
       { keys: ["N"], description: "Open + Create menu" },
       { keys: ["⌘", "D"], description: "Bookmark / unbookmark this page" },
-      { keys: ["⌘", "B"], description: "Toggle sidebar pinned" },
+      { keys: ["⌘", "B"], description: "Open / close module navigation" },
       { keys: ["?"], description: "Open this dialog" },
     ],
   },
