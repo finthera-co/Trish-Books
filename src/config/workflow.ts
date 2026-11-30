@@ -105,7 +105,7 @@ export const WORKFLOW_BANDS: WorkflowBand[] = [
   {
     // Order-to-cash: quote, invoice (revenue recognised, IFRS 15), collect,
     // and review what is still outstanding (IFRS 9 aging). Credit notes
-    // branch off invoices; items & taxes is set-up data.
+    // branch off invoices; products is set-up data.
     id: "sales",
     label: "Sales",
     accentVar: "var(--success)",
@@ -117,9 +117,9 @@ export const WORKFLOW_BANDS: WorkflowBand[] = [
       { id: "receive-payment", label: "Receive Payment", icon: CreditCard, path: "/accounting/receive-payment", moduleId: "/accounting/receive-payment", col: 5 },
       { id: "ar-aging", label: "AR Aging", icon: Calendar, path: "/accounting/ar-aging", moduleId: "/accounting/ar-aging", col: 6 },
       { id: "credit-notes", label: "Credit Notes", icon: RefreshCw, path: "/accounting/credit-notes", moduleId: "/accounting/credit-notes", col: 7 },
-      // Set-up data used on quote and invoice lines — a reference list, not a
-      // step in the chain, so it carries no arrow.
-      { id: "products-taxes", label: "Items & Taxes", icon: Box, path: "/sales/products-taxes", moduleId: "/sales/products-taxes", col: 8 },
+      // Products (with their tax codes) are set-up data used on quote and
+      // invoice lines — a reference list, not a step, so no arrow.
+      { id: "products-taxes", label: "Products", icon: Box, path: "/sales/products-taxes", moduleId: "/sales/products-taxes", col: 8 },
     ],
     edges: [
       { from: "customers", to: "quotations", fromSide: "right", toSide: "left" },
