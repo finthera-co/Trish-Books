@@ -1564,6 +1564,22 @@ export function useCreateProduct() {
   });
 }
 
+export function useUpdateProduct() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...updates }: { id: string; name: string; description?: string | null; sku?: string | null; price: number; default_tax_group_id?: string | null; default_tax_code_id?: string | null; income_account_id?: string | null; expense_account_id?: string | null; type?: string }) => {
+      const { data, error } = await supabase.from("products").update(updates).eq("id", id).select().single();
+      if (error) throw error;
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      toast.success("Product updated");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
 export function useProductSalesDetail(productId: string | undefined) {
   return useQuery({
     queryKey: ["product_sales_detail", productId],

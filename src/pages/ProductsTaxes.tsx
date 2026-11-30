@@ -1,11 +1,11 @@
-import { Plus, ArrowRight, Lock } from "lucide-react";
+import { Plus, ArrowRight, Lock, Pencil } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
-import { useProducts, useCreateProduct, useTaxes, useAccounts } from "@/hooks/useData";
+import { useProducts, useCreateProduct, useUpdateProduct, useTaxes, useAccounts } from "@/hooks/useData";
 import { useTaxGroups, useTaxCodes } from "@/hooks/useTaxEngine";
 import AccountSelector from "@/components/shared/AccountSelector";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -18,6 +18,8 @@ export default function ProductsTaxes() {
   const navigate = useNavigate();
   // Product form
   const [productOpen, setProductOpen] = useState(false);
+  // null = creating a new product; otherwise the id of the product being edited
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [productName, setProductName] = useState("");
   const [productSku, setProductSku] = useState("");
   const [productDesc, setProductDesc] = useState("");
@@ -33,14 +35,64 @@ export default function ProductsTaxes() {
   const { data: taxCodes } = useTaxCodes();
   const { data: accounts } = useAccounts();
   const createProduct = useCreateProduct();
+  const updateProduct = useUpdateProduct();
+  const isSaving = createProduct.isPending || updateProduct.isPending;
 
-  const revenueAccounts = accounts?.filter((a) => a.account_type === "Income" || a.account_type === "Other Income" || a.account_type === "Revenue") || [];
+  const revenueAccounts = accounts?.filter((a) => a.is_postable !== false && (a.account_type === "Income" || a.account_type === "Other Income" || a.account_type === "Revenue")) || [];
   const activeGroups = (taxGroups || []).filter((g) => g.is_active);
   const activeCodes = (taxCodes || []).filter((c) => c.is_active);
 
-  const handleCreateProduct = async () => {
+  const resetForm = () => {
+    setEditingId(null);
+    setProductName("");
+    setProductSku("");
+    setProductDesc("");
+    setProductPrice(0);
+    setDefaultTax("");
+    setProductAccountId("");
+    setProductType("service");
+    setProductExpenseAccountId("");
+  };
+
+  const openCreate = () => {
+    resetForm();
+    setProductOpen(true);
+  };
+
+  const openEdit = (p: any) => {
+    setEditingId(p.id);
+    setProductName(p.name ?? "");
+    setProductSku(p.sku ?? "");
+    setProductDesc(p.description ?? "");
+    setProductPrice(Number(p.price) || 0);
+    setDefaultTax(p.default_tax_group_id ? `g:${p.default_tax_group_id}` : p.default_tax_code_id ? `c:${p.default_tax_code_id}` : "");
+    setProductAccountId(p.income_account_id ?? "");
+    setProductType(p.type === "non_inventory" ? "non_inventory" : "service");
+    setProductExpenseAccountId(p.expense_account_id ?? "");
+    setProductOpen(true);
+  };
+
+  const handleSaveProduct = async () => {
     const default_tax_group_id = defaultTax.startsWith("g:") ? defaultTax.slice(2) : null;
     const default_tax_code_id = defaultTax.startsWith("c:") ? defaultTax.slice(2) : null;
+
+    if (editingId) {
+      await updateProduct.mutateAsync({
+        id: editingId,
+        name: productName,
+        sku: productSku || null,
+        description: productDesc || null,
+        price: productPrice,
+        default_tax_group_id,
+        default_tax_code_id,
+        income_account_id: productAccountId || null,
+        type: productType,
+        expense_account_id: productType === "non_inventory" ? (productExpenseAccountId || null) : null,
+      });
+      setProductOpen(false);
+      resetForm();
+      return;
+    }
 
     await createProduct.mutateAsync({
       name: productName,
@@ -54,14 +106,7 @@ export default function ProductsTaxes() {
       expense_account_id: productExpenseAccountId || undefined,
     });
     setProductOpen(false);
-    setProductName("");
-    setProductSku("");
-    setProductDesc("");
-    setProductPrice(0);
-    setDefaultTax("");
-    setProductAccountId("");
-    setProductType("service");
-    setProductExpenseAccountId("");
+    resetForm();
   };
 
   return (
@@ -81,12 +126,10 @@ export default function ProductsTaxes() {
 
         <TabsContent value="products" className="space-y-4 mt-4">
           <div className="flex justify-end">
-            <Dialog open={productOpen} onOpenChange={setProductOpen}>
-              <DialogTrigger asChild>
-                <Button><Plus className="w-4 h-4" />Add Product</Button>
-              </DialogTrigger>
+            <Button onClick={openCreate}><Plus className="w-4 h-4" />Add Product</Button>
+            <Dialog open={productOpen} onOpenChange={(open) => { setProductOpen(open); if (!open) resetForm(); }}>
               <DialogContent>
-                <DialogHeader><DialogTitle>Create Product/Service</DialogTitle></DialogHeader>
+                <DialogHeader><DialogTitle>{editingId ? "Edit Product/Service" : "Create Product/Service"}</DialogTitle></DialogHeader>
                 <div className="space-y-4 pt-4">
                   <div className="grid grid-cols-2 gap-4">
                     <div>
@@ -154,8 +197,10 @@ export default function ProductsTaxes() {
                         types={["Cost of Goods Sold", "Expense"]} placeholder="Search account…" />
                     </div>
                   )}
-                  <Button onClick={handleCreateProduct} disabled={!productName || createProduct.isPending} className="w-full">
-                    {createProduct.isPending ? "Creating..." : "Create Product"}
+                  <Button onClick={handleSaveProduct} disabled={!productName || isSaving} className="w-full">
+                    {editingId
+                      ? (updateProduct.isPending ? "Saving..." : "Save Changes")
+                      : (createProduct.isPending ? "Creating..." : "Create Product")}
                   </Button>
                 </div>
               </DialogContent>
@@ -169,7 +214,7 @@ export default function ProductsTaxes() {
               <p className="text-center py-8 text-muted-foreground">No products found. Create your first product.</p>
             ) : (
               <table className="data-table">
-                <thead><tr><th>Name</th><th>SKU</th><th>Description</th><th>Default Tax</th><th className="text-right">Price</th></tr></thead>
+                <thead><tr><th>Name</th><th>SKU</th><th>Description</th><th>Default Tax</th><th className="text-right">Price</th><th className="w-12"></th></tr></thead>
                 <tbody>
                   {products.map((p) => (
                     <tr key={p.id} className="cursor-pointer hover:bg-muted/40" onClick={() => navigate(`/sales/products/${p.id}`)}>
@@ -189,6 +234,12 @@ export default function ProductsTaxes() {
                         </span>
                       </td>
                       <td className="text-right font-medium text-foreground">LKR {Number(p.price).toLocaleString()}</td>
+                      <td className="text-right">
+                        <Button variant="ghost" size="icon" className="h-8 w-8" title="Edit product"
+                          onClick={(e) => { e.stopPropagation(); openEdit(p); }}>
+                          <Pencil className="w-4 h-4" />
+                        </Button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
