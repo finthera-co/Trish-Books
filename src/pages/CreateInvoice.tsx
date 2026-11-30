@@ -30,6 +30,7 @@ import { useSetHideSidebar } from "@/stores/useAppStore";
 import { useLegacyInvoiceNumbering } from "@/hooks/useTenantFeature";
 import { useCompanyProfile } from "@/hooks/useCompanyProfile";
 import AccountCombobox from "@/components/shared/AccountCombobox";
+import { cn } from "@/lib/utils";
 import SearchCombobox, { type SearchOption } from "@/components/shared/SearchCombobox";
 import { LineDescriptionInput, tidyDescription } from "@/components/shared/LineDescriptionInput";
 
@@ -309,6 +310,7 @@ export default function CreateInvoice() {
         .filter(
           (a: any) =>
             a.is_active &&
+            a.is_postable !== false &&
             (a.account_type === "Revenue" ||
               a.account_type === "Income" ||
               a.account_type === "Other Income"),
@@ -316,6 +318,14 @@ export default function CreateInvoice() {
         .sort((a: any, b: any) =>
           String(a.account_code).localeCompare(String(b.account_code)),
         ),
+    [accounts]
+  );
+
+  // Parent/summary accounts (is_postable = false) by id. A line can still carry
+  // one — from a product default or a draft saved before the sub-account
+  // existed — and posting it fails, so the line shows an inline error.
+  const parentAccountsById = useMemo(
+    () => new Map((accounts ?? []).filter((a: any) => a.is_postable === false).map((a: any) => [a.id, a])),
     [accounts]
   );
 
@@ -613,6 +623,19 @@ export default function CreateInvoice() {
     // Non-blocking warning: a posted line with an amount but no revenue account and no
     // product silently lands in the default sales account — a footgun for service firms.
     if (shouldPost) {
+      // A parent/summary account can't take postings (DB trigger rejects it
+      // with POSTING_VIOLATION). Lines can still carry one from a product
+      // default or a draft saved before a sub-account was added — stop here
+      // with a clear message instead of a raw trigger error.
+      const parentLines = lines.filter((l) => l.account_id && parentAccountsById.has(l.account_id));
+      if (parentLines.length > 0) {
+        const acc: any = parentAccountsById.get(parentLines[0].account_id);
+        toast.error(
+          `${acc.account_code} ${acc.account_name} is a parent account and can't be posted to. ` +
+            `Choose one of its sub-accounts on ${parentLines.length} line(s).`,
+        );
+        return;
+      }
       // account_id is the line's revenue account whether it was inherited from a
       // product or picked by hand, so an empty one is the only thing that falls
       // through to the default — a product link is no longer a substitute for it.
@@ -1169,13 +1192,25 @@ export default function CreateInvoice() {
                         <td className="px-2 py-2">
                           {/* Revenue account — suggested by the product's income account,
                               but always overridable, and required on a service line. */}
-                          <AccountCombobox
-                            options={revenueAccounts}
-                            value={line.account_id}
-                            onChange={(v) => updateLine(line.id, "account_id", v)}
-                            placeholder="Revenue account…"
-                            className="h-10 w-full text-xs"
-                          />
+                          {(() => {
+                            const parent: any = line.account_id ? parentAccountsById.get(line.account_id) : null;
+                            return (
+                              <>
+                                <AccountCombobox
+                                  options={revenueAccounts}
+                                  value={line.account_id}
+                                  onChange={(v) => updateLine(line.id, "account_id", v)}
+                                  placeholder={parent ? `${parent.account_code} ${parent.account_name}` : "Revenue account…"}
+                                  className={cn("h-10 w-full text-xs", parent && "border-destructive")}
+                                />
+                                {parent && (
+                                  <p className="mt-1 text-[11px] leading-snug text-destructive">
+                                    {parent.account_code} {parent.account_name} is a parent account and can't be posted to. Select a sub-account.
+                                  </p>
+                                )}
+                              </>
+                            );
+                          })()}
                         </td>
                         <td className="px-2 py-2">
                           {isService ? (

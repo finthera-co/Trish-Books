@@ -41,7 +41,7 @@ export function QuickProductDialog({ onCreated }: Props) {
   const set = (patch: Partial<ProductForm>) => setForm((f) => ({ ...f, ...patch }));
   const reset = () => setForm(EMPTY_FORM);
 
-  const revenueAccounts = accounts?.filter((a) => a.account_type === "Income" || a.account_type === "Other Income" || a.account_type === "Revenue") || [];
+  const revenueAccounts = accounts?.filter((a) => a.is_postable !== false && (a.account_type === "Income" || a.account_type === "Other Income" || a.account_type === "Revenue")) || [];
   const activeGroups = (taxGroups || []).filter((g) => g.is_active);
   const activeCodes = (taxCodes || []).filter((c) => c.is_active);
 

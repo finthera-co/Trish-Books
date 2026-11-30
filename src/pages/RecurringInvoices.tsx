@@ -76,7 +76,7 @@ export default function RecurringInvoices() {
   const [lines, setLines] = useState<LineDraft[]>([emptyLine()]);
 
   const revenueAccounts = useMemo(
-    () => (accounts ?? []).filter((a: any) => a.is_active && ["Revenue", "Income", "Other Income"].includes(a.account_type))
+    () => (accounts ?? []).filter((a: any) => a.is_active && a.is_postable !== false && ["Revenue", "Income", "Other Income"].includes(a.account_type))
       .sort((a: any, b: any) => String(a.account_code).localeCompare(String(b.account_code))),
     [accounts],
   );
