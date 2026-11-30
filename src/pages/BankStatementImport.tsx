@@ -41,7 +41,7 @@ export default function BankStatementImport() {
 
   const bankAccounts = useMemo(
     () => (accounts || []).filter((a: any) =>
-      a.is_active && a.is_postable && (
+      a.is_active && (
         a.account_subtype?.toLowerCase().includes("bank") ||
         a.account_subtype?.toLowerCase().includes("checking") ||
         a.account_subtype?.toLowerCase().includes("savings") ||

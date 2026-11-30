@@ -91,7 +91,7 @@ async function loadAccounts(ctx: BookkeepingContext, ids: string[]) {
 function checkAccount(acc: any, id: string, label: string, problems: string[]) {
   if (!acc) problems.push(`${label}: account ${id} does not exist in this company`);
   else if (!acc.is_active) problems.push(`${label}: account ${acc.account_code} ${acc.account_name} is inactive`);
-  else if (!acc.is_postable) problems.push(`${label}: account ${acc.account_code} ${acc.account_name} is a header and cannot be posted to`);
+  // Parent (header) accounts accept postings, as in QuickBooks.
 }
 
 async function isPeriodClosed(ctx: BookkeepingContext, date: string): Promise<boolean> {

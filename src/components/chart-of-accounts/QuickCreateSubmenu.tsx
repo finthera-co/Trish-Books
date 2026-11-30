@@ -80,7 +80,7 @@ export default function QuickCreateSubmenu({ account, accountsMap }: QuickCreate
   const navigate = useNavigate();
   const { canEdit } = useMyPermissions();
 
-  if (account.is_active === false || account.is_postable === false) return null;
+  if (account.is_active === false) return null;
 
   const items = resolveItems(account, accountsMap).filter((item) => !item.requires || canEdit(item.requires));
   if (items.length === 0) return null;

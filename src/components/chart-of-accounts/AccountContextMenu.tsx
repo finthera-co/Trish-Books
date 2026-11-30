@@ -112,7 +112,7 @@ export default function AccountContextMenu<T extends AccountLike>({
     else onGenerateReport(account);
   };
 
-  const canEnterJournalEntry = account.is_active !== false && account.is_postable !== false && canEditModule("journals");
+  const canEnterJournalEntry = account.is_active !== false && canEditModule("journals");
 
   const obCheck = canSetOpeningBalance(account, accountsMap);
   const showSetOpeningBalance =

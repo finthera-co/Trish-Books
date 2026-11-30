@@ -328,7 +328,7 @@ export default function SuspenseClearing() {
   const [newAccountFor, setNewAccountFor] = useState<string | null>(null);
 
   const postable = useMemo(
-    () => (accounts || []).filter((a: any) => a.is_active && a.is_postable && !a.is_control_account),
+    () => (accounts || []).filter((a: any) => a.is_active && !a.is_control_account),
     [accounts]
   );
 
@@ -1112,7 +1112,7 @@ export default function SuspenseClearing() {
           // Only pre-select it when it is a valid reclass target, otherwise the
           // picker would show the placeholder while a hidden id sat in state.
           const postableResult =
-            result?.is_postable !== false && !(result as any)?.is_control_account;
+            !(result as any)?.is_control_account;
           if (result?.id && postableResult) {
             if (newAccountFor) patchAlloc(newAccountFor, { account_id: result.id });
             else setTargetAccount(result.id);

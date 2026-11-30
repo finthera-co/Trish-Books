@@ -412,7 +412,7 @@ export function QuickCustomerDialog({ onCreated }: Props) {
                   <SelectTrigger><SelectValue placeholder="Use default revenue" /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NONE}>Use default revenue</SelectItem>
-                    {(accounts || []).filter((a: any) => a.is_postable !== false).map((a: any) => (
+                    {(accounts || []).map((a: any) => (
                       <SelectItem key={a.id} value={a.id}>{a.account_code} — {a.account_name}</SelectItem>
                     ))}
                   </SelectContent>
