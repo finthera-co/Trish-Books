@@ -1,0 +1,11 @@
+{
+  // Cloudflare Worker serving the Vite build as static assets.
+  // Backend lives on Supabase; this only serves the SPA.
+  "name": "trish-books",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    // Unknown paths (e.g. /invoices/123 on refresh) fall back to index.html
+    "not_found_handling": "single-page-application"
+  }
+}
