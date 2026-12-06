@@ -56,8 +56,8 @@ export default function GlobalTopNav() {
         {!isSuperAdmin && (
           <DropdownMenu open={createMenuOpen} onOpenChange={setCreateMenuOpen}>
             <DropdownMenuTrigger asChild>
-              <Button size="sm" className="h-9 text-xs gap-1.5 rounded-lg shadow-sm">
-                <Plus className="w-4 h-4" /> Create
+              <Button size="sm" className="h-8 pl-2.5 pr-3 text-[13px] font-medium gap-1 hover:shadow-none [&_svg]:size-4">
+                <Plus strokeWidth={2.25} /> Create
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">

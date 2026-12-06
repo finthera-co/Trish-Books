@@ -63,8 +63,9 @@ function Dock({ windows }: { windows: WindowEntry[] }) {
   return (
     <div
       className={cn(
-        "fixed bottom-0 inset-x-0 z-30 border-t border-border bg-card/95 backdrop-blur",
-        "supports-[backdrop-filter]:bg-card/80 pb-[env(safe-area-inset-bottom)]",
+        // In normal flow (last child of AppLayout's h-screen column), not fixed:
+        // it takes its own height so the page above shrinks instead of being covered.
+        "shrink-0 border-t border-border bg-card pb-[env(safe-area-inset-bottom)]",
         "flex items-center gap-2 px-3 py-2 overflow-x-auto",
       )}
     >

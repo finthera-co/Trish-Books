@@ -3,7 +3,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import NoWorkspaceAccess from "@/components/NoWorkspaceAccess";
 import { useCompanyProfile } from "@/hooks/useCompanyProfile";
 import WorkflowCanvas from "@/components/dashboard/workflow/WorkflowCanvas";
-import { Loader2, ArrowRight, LayoutDashboard } from "lucide-react";
+import { Loader2, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 export default function Home() {
@@ -63,10 +63,12 @@ function TenantHome() {
           </div>
           <Button
             onClick={() => navigate("/dashboard")}
+            variant="outline"
             size="sm"
-            className="h-9 text-xs gap-1.5 rounded-xl shrink-0"
+            className="h-8 px-3 text-[13px] font-medium gap-1.5 shrink-0 bg-card [&_svg]:size-3.5"
           >
-            <LayoutDashboard className="w-3.5 h-3.5" /> View Dashboard <ArrowRight className="w-3.5 h-3.5" />
+            Dashboard
+            <ArrowRight className="text-muted-foreground" />
           </Button>
         </div>
       </div>
