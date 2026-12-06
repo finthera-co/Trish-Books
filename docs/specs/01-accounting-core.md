@@ -21,7 +21,7 @@ opening balances. Every other module posts into the tables owned here.
   `parent_id`, `account_path`, `is_postable` (= has no children, NOT a posting block), `is_contra`,
   `control_account_type` ('CUSTOMER'/'VENDOR'). `account_categories`.
 - `journal_entries`: `entry_date`, `status` ('posted'), `voided_at`, `source_type`/`source_id`,
-  `reference`, `cheque_number`, `entry_type`. `journal_lines`: see 00-platform.
+  `reversal_of` / `reversed_by` (reversal pair, both posted, see 00-platform reversal model), `reference`, `cheque_number`, `entry_type`. `journal_lines`: see 00-platform.
 - `fiscal_periods` (open/closed; `ensure_current_fiscal_period`, `is_period_closed`).
 - `opening_balances` (unconstrained numeric, so round per row), `opening_balance_details`, `system_settings`.
 - `account_settings`: per-tenant control-account pointers (`ap_account_id`, AR, customer advance, …)
@@ -63,7 +63,8 @@ opening balances. Every other module posts into the tables owned here.
 - Search inputs debounce 300ms. Exports walk the RPC in 5000-row chunks (`fetchAccountLedgerAll`).
 - Voiding, editing or deleting an entry with a line cleared in a completed bank reconciliation raises
   `RECON_ENTRY_RECONCILED` (triggers `trg_guard_reconciled_journal_entry` / `trg_guard_reconciled_journal_line`,
-  see 00-platform and 05-banking). Show the error; don't swallow `update` errors on void paths.
+  see 00-platform and 05-banking). Show the error; don't swallow `update` errors on void paths. Reversing it (mirror
+  JE + `reversed_by`) is allowed. Never void an entry that also gets a reversal: reports would undo it twice.
 
 ## Open issues (2026-12)
 - `validate-journal-entry` redeploy needed for subledger tags on create path. No role check.

@@ -19,7 +19,7 @@ import {
 } from "../_shared/taxEngine.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { clientIp, enforceRateLimit } from "../_shared/rate-limit.ts";
-import { reconciledBlock, restoreOriginal, voidJournalEntry } from "../_shared/journalVoid.ts";
+import { discardReversal, markReversed } from "../_shared/journalVoid.ts";
 
 const EPSILON = 0.005;
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -121,22 +121,14 @@ Deno.serve(async (req) => {
         .eq("source_type", "credit_note")
         .eq("source_id", credit_note_id)
         .neq("status", "voided")
+        .is("reversed_by", null)
         .maybeSingle();
       if (!origJE) return json({ ok: false, error: "Original journal not found" }, 200);
-
-      // A reconciled entry cannot be voided (trg_guard_reconciled_journal_entry):
-      // refuse before any write.
-      const reconBlock = await reconciledBlock(admin, origJE.id, "credit note");
-      if (reconBlock) return json({ ok: false, error: reconBlock }, 200);
 
       const { data: origLines } = await admin
         .from("journal_lines")
         .select("account_id, debit, credit, customer_id")
         .eq("journal_entry_id", origJE.id);
-
-      // First write. If the void is refused, nothing has changed yet.
-      const voidErr = await voidJournalEntry(admin, origJE.id, appUser.id);
-      if (voidErr) return json({ ok: false, error: voidErr }, 200);
 
       const { data: revJE, error: revErr } = await admin
         .from("journal_entries")
@@ -156,7 +148,6 @@ Deno.serve(async (req) => {
         .select()
         .single();
       if (revErr) {
-        await restoreOriginal(admin, origJE.id);
         return json({ ok: false, error: `Reversal failed: ${revErr.message}. The credit note was not voided.` }, 200);
       }
 
@@ -170,8 +161,14 @@ Deno.serve(async (req) => {
         })),
       );
       if (revLinesErr) {
-        await restoreOriginal(admin, origJE.id, revJE.id);
+        await discardReversal(admin, revJE.id);
         return json({ ok: false, error: `Reversal lines failed: ${revLinesErr.message}. The credit note was not voided.` }, 200);
+      }
+      // Link the original to its reversal; it stays posted and counted.
+      const markErr = await markReversed(admin, origJE.id, revJE.id);
+      if (markErr) {
+        await discardReversal(admin, revJE.id);
+        return json({ ok: false, error: markErr }, 200);
       }
 
       // Tax sub-ledger: mirror the (negative) CN rows back to positive.
@@ -560,6 +557,7 @@ Deno.serve(async (req) => {
       .eq("source_type", "credit_note")
       .eq("source_id", credit_note_id)
       .neq("status", "voided")
+      .is("reversed_by", null)
       .maybeSingle();
     if (existingJE) {
       await admin.from("ar_credit_notes").update({ status: "posted" }).eq("id", credit_note_id);

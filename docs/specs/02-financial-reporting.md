@@ -31,6 +31,9 @@ Hooks `useFinancialStatements.ts`. Components `reports/FsStatementFace`, `Statem
   directly (not copied from SOCI). Adding a P&L account means it must land on those lines too.
 - CF is indirect. Uniform `sign='invert'` on non-cash BS movements. No separate tax-paid line (profit after tax).
 - These RPCs must stay write-free (no temp tables), see read-only txn trap in 00-platform.
+- Every report counts `status='posted' AND voided_at IS NULL`. A reversed document is **two** posted entries
+  (original with `reversed_by` + reversal) that net to zero. Don't filter out `reversed_by IS NOT NULL` rows (that
+  would leave the reversal alone) and never void an original that also has a reversal (00-platform reversal model).
 - Always alias/qualify columns (two prior `42702` outages in `rpc_fs_coverage`/eval).
 - `Reports.tsx` still loads some data client-side (asset tables). GeneralLedgerReport also loads too much. Migrate to RPCs when touched.
 

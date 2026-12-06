@@ -6,7 +6,7 @@ import {
 } from "../_shared/taxEngine.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { clientIp, enforceRateLimit } from "../_shared/rate-limit.ts";
-import { reconciledBlock, restoreOriginal, voidJournalEntry } from "../_shared/journalVoid.ts";
+import { discardReversal, markReversed } from "../_shared/journalVoid.ts";
 
 const EPSILON = 0.005;
 
@@ -126,24 +126,16 @@ Deno.serve(async (req) => {
         .eq("source_type", "invoice")
         .eq("source_id", invoice_id)
         .neq("status", "voided")
+        .is("reversed_by", null)
         .maybeSingle();
 
       if (!origJE) return json({ ok: false, error: "Original journal not found" }, 200);
-
-      // A reconciled entry cannot be voided (trg_guard_reconciled_journal_entry):
-      // refuse before any write instead of half-voiding the invoice.
-      const reconBlock = await reconciledBlock(admin, origJE.id, "invoice");
-      if (reconBlock) return json({ ok: false, error: reconBlock }, 200);
 
       // Get original lines
       const { data: origLines } = await admin
         .from("journal_lines")
         .select("account_id, debit, credit")
         .eq("journal_entry_id", origJE.id);
-
-      // Mark original voided: the first write. If it is refused, stop here.
-      const voidErr = await voidJournalEntry(admin, origJE.id, appUser.id);
-      if (voidErr) return json({ ok: false, error: voidErr }, 200);
 
       // Create reversal JE (swapped debit/credit)
       const { data: revJE, error: revErr } = await admin
@@ -164,7 +156,6 @@ Deno.serve(async (req) => {
         .select()
         .single();
       if (revErr) {
-        await restoreOriginal(admin, origJE.id);
         return json({ ok: false, error: `Reversal failed: ${revErr.message}. The invoice was not voided.` }, 200);
       }
 
@@ -176,8 +167,14 @@ Deno.serve(async (req) => {
       }));
       const { error: revLinesErr } = await admin.from("journal_lines").insert(revLines);
       if (revLinesErr) {
-        await restoreOriginal(admin, origJE.id, revJE.id);
+        await discardReversal(admin, revJE.id);
         return json({ ok: false, error: `Reversal lines failed: ${revLinesErr.message}. The invoice was not voided.` }, 200);
+      }
+      // Link the original to its reversal; it stays posted and counted.
+      const markErr = await markReversed(admin, origJE.id, revJE.id);
+      if (markErr) {
+        await discardReversal(admin, revJE.id);
+        return json({ ok: false, error: markErr }, 200);
       }
 
       // Tax sub-ledger: mirror every original row with negated amounts
@@ -240,9 +237,10 @@ Deno.serve(async (req) => {
     // ═══════════════════════════════════════════════════════════════════
     // UNPOST FLOW — reopen a posted invoice so it can be edited
     // ═══════════════════════════════════════════════════════════════════
-    // Unwinds the GL exactly the way a void does (original entry marked
-    // voided, a mirrored reversal written against the ORIGINAL entry date so
-    // the correction never lands in a different period) and drops the invoice
+    // Unwinds the GL the way a void does (original entry stays posted and is
+    // linked via reversed_by; a mirrored reversal is written against the ORIGINAL
+    // entry date so the correction never lands in a different period; the
+    // re-post then creates a new invoice entry) and drops the invoice
     // back to draft — from there the ordinary edit → post path applies.
     //
     // Only safe while nothing else has attached itself to the invoice. A
@@ -291,6 +289,7 @@ Deno.serve(async (req) => {
         .eq("source_type", "invoice")
         .eq("source_id", invoice_id)
         .neq("status", "voided")
+        .is("reversed_by", null)
         .maybeSingle();
 
       const { data: closed } = await admin
@@ -314,11 +313,6 @@ Deno.serve(async (req) => {
         }, 200);
       }
 
-      if (liveJE) {
-        const reconBlock = await reconciledBlock(admin, liveJE.id, "invoice");
-        if (reconBlock) return json({ ok: false, error: reconBlock }, 200);
-      }
-
       let reversalJournalId: string | null = null;
 
       if (liveJE) {
@@ -326,9 +320,6 @@ Deno.serve(async (req) => {
           .from("journal_lines")
           .select("account_id, debit, credit")
           .eq("journal_entry_id", liveJE.id);
-
-        const voidErr = await voidJournalEntry(admin, liveJE.id, appUser.id);
-        if (voidErr) return json({ ok: false, error: voidErr }, 200);
 
         const { data: revJE, error: revErr } = await admin
           .from("journal_entries")
@@ -348,9 +339,6 @@ Deno.serve(async (req) => {
           .select()
           .single();
         if (revErr) {
-          // Put the original back: a voided entry with no reversal would leave
-          // the ledger short by the invoice total.
-          await restoreOriginal(admin, liveJE.id);
           return json({ ok: false, error: `Reversal failed: ${revErr.message}` }, 200);
         }
         reversalJournalId = revJE.id;
@@ -364,8 +352,14 @@ Deno.serve(async (req) => {
           })),
         );
         if (revLinesErr) {
-          await restoreOriginal(admin, liveJE.id, revJE.id);
+          await discardReversal(admin, revJE.id);
           return json({ ok: false, error: `Reversal lines failed: ${revLinesErr.message}. The invoice was not reopened.` }, 200);
+        }
+        // Link the original to its reversal; it stays posted and counted.
+        const markErr = await markReversed(admin, liveJE.id, revJE.id);
+        if (markErr) {
+          await discardReversal(admin, revJE.id);
+          return json({ ok: false, error: markErr }, 200);
         }
 
         // Tax sub-ledger: negating mirror rows, same contract as the void flow.
@@ -785,6 +779,7 @@ Deno.serve(async (req) => {
       .eq("source_type", "invoice")
       .eq("source_id", invoice_id)
       .neq("status", "voided")
+      .is("reversed_by", null)
       .maybeSingle();
     if (existingJE) {
       // Already posted — just sync invoice status

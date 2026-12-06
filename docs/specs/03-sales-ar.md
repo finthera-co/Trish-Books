@@ -31,16 +31,16 @@ Purpose: quote → invoice → approval → post → receive payment / credit no
 
 ## Server surface
 - `post-invoice` edge fn: `post` (approval-gated, closed-period guard, tax recompute, serial) and `unpost`
-  (void JE, reversal dated at the original date, reverse tax, delete AR rows, back to draft). `isSystem` bypasses the rate limit.
+  (reversal dated at the original date, original linked via `reversed_by`, reverse tax, delete AR rows, back to draft). `isSystem` bypasses the rate limit.
 - `post-payment-received`: `post` (multi-invoice allocation, WHT, realized FX, overpayment → deposit,
   deposit-funded, idempotent via `request_id`) / `void` (NSF reversal).
 - `post-credit-note`: `post` / `void`. Tax recomputed at credit date. Capped at invoice outstanding.
-- **Void / unpost vs bank reconciliation** (2026-12-06): invoice `void` and `unpost`, credit-note `void` and receipt
-  `void` all go through `_shared/journalVoid.ts`. `reconciledBlock()` calls RPC `journal_entry_reconciled_in(je)` before
-  any write and refuses with "This <document> is part of a completed bank reconciliation (statement DD/MM/YYYY). Undo
-  that reconciliation in Banking → Reconciliation first." `voidJournalEntry()` is the first write and stops on an
-  error or 0 rows. `restoreOriginal()` re-posts the original (and drops the reversal header/lines) if the reversal
-  header or lines fail. In practice only receipts touch the bank, so receipts are what this usually blocks.
+- **Void / unpost = reversal model** (2026-12-06, see 00-platform): invoice `void`/`unpost`, credit-note `void` and
+  receipt `void` keep the original JE `posted`, post the mirrored reversal, then `markReversed()` links it
+  (`_shared/journalVoid.ts`); a failed lines insert or link runs `discardReversal()`. They no longer void the original,
+  so a receipt cleared in a completed bank reconciliation **can** be voided: the original stays cleared and the
+  reversal shows on the next statement. Live-JE lookups (void, unpost, post idempotency) filter `reversed_by IS NULL`.
+  Before this, void + reversal undid each document twice: unpost + re-post left AR at new total − old total.
 - `ar-write-off`: PROVISION / WRITE_OFF (IFRS 9).
 - `send-invoice-email` (Resend, attachments re-signed 30 days) + `resend-webhook` (delivery status).
 - `generate-recurring-invoices` (cron, currently broken, see 00-platform), `invoice-due-reminders` → in-DB `run_invoice_due_reminders()`.
@@ -70,9 +70,16 @@ Purpose: quote → invoice → approval → post → receive payment / credit no
 
 ## Open issues (verify)
 Recurring-invoice cron dead. Manual JE customer tags not in SOA/recon.
-- Void / unpost flows are multi-step service-role writes, not atomic. The JE void + reversal is guarded and rolled
-  back on failure, but later steps (tax mirror rows, AR rows, deposits, document status) can still fail
+- Void / unpost flows are multi-step service-role writes, not atomic. The JE reversal + link is rolled back on
+  failure, but later steps (tax mirror rows, AR rows, deposits, document status) can still fail
   half-way. Their errors are mostly unchecked (e.g. `reverse_tax_transactions` only logs). Fix: one RPC per flow.
+- **Invoice void doesn't close the AR subledger** (found 2026-12-06, not fixed): `post-invoice` void reverses the GL
+  but leaves the `ar_transactions` INVOICE row open, and it doesn't refuse when a credit note is applied. Live examples:
+  26AUG_CHAW_00076 (Chawin, 18,500 still OPEN) and 26AUG_BR1_1 (TRISH, credit note 58,308 applied, 10,290 outstanding).
+  These are the AR GL ≠ subledger variances that remain after the reversal data fix.
+- Reversal model: post-invoice **v7**, post-credit-note **v7**, post-payment-received **v5** deployed 2026-12-06.
+  Live API test (scratch tenant, purged): post → unpost → edit → re-post (AR = new total) → receipt → reconcile →
+  void reconciled receipt (bank nets 0, line stays cleared) → void invoice (AR and Sales 0). All passed.
 - `post-invoice` / `post-credit-note` deployed as v6 and `post-payment-received` as v4 on 2026-12-06. v4 also shipped
   the previously undeployed `assertTenantAccounts` body-account check. The deployed post-invoice matched HEAD
   beforehand, so the old "approval chain redeploy pending (2026-08)" note is resolved.

@@ -11,7 +11,8 @@ Purpose: tax codes and groups, rates by effective date, the tax subledger, perio
 `tax_periods`, `tax_returns`, `tax_remittances`, `wht_rules`, `apit_schedules`, `apit_brackets`, legacy `taxes`, `tax_records`.
 
 ## Server surface
-`generate_tax_periods`, `post_tax_remittance`, `void_tax_remittance`, `reverse_tax_transactions` (used by invoice
+`generate_tax_periods`, `post_tax_remittance`, `void_tax_remittance` (reversal model since 2026-12-06: original JE stays
+posted with `reversed_by`), `reverse_tax_transactions` (used by invoice
 unpost / credit note / receipt void). Tax is recomputed server-side at the document date in `post-invoice`,
 `post-credit-note`, `generate-recurring-invoices` via `_shared/taxEngine.ts`.
 

@@ -19,7 +19,8 @@ Purpose: vendors, supplier bills, bill payments with WHT, vendor credits/refunds
 
 ## Server surface
 RPCs (posting is SQL-side, not edge fns): `post_supplier_bill`, `void_supplier_bill`, `record_bill_payment`,
-`void_bill_payment`, `record_vendor_refund`, `void_vendor_refund`, `generate_wht_certificate_no`,
+`void_bill_payment`, `record_vendor_refund`, `void_vendor_refund` (the three voids + `void_supplier_bill` keep the
+original JE posted and set `reversed_by` → the reversal since 2026-12-06; they used to void it too), `generate_wht_certificate_no`,
 `ap_aging_report`, `ap_reconciliation_check` (uses `account_settings.ap_account_id` + `control_account_type='VENDOR'`
 + subtype `Accounts Payable`. Never match by code/ILIKE), `fx_rate`, `revalue_ap_fx`, `generate_recurring_bills`
 (+ `generate-recurring-bills` edge fn wrapper. Cron 401s, so "Run now" is the working path).

@@ -142,11 +142,11 @@ so it failed every real finalize.
   ~1.4 s warm (8 s limit); the statement-level child guard adds ~70 ms. Re-measure if accounts pass ~50k lines.
 - `reconcile-engine` and `match-transactions` deployed 2026-12-06 as **v5** (`verify_jwt` on) with the status/role
   guards and finalize delegation.
-- (Fixed 2026-12-06) `post-invoice` (void/unpost), `post-credit-note` and `post-payment-received` used to ignore a
-  refused void and post the reversal anyway. They now pre-check with `journal_entry_reconciled_in` and stop on a
-  failed void (`_shared/journalVoid.ts`, see 03-sales-ar). Deployed post-invoice v6, post-credit-note v6,
-  post-payment-received v4 (that deploy also shipped the earlier `assertTenantAccounts` check from HEAD). Not yet
-  exercised against a reconciled document through the UI.
+- (Superseded 2026-12-06) The AR edge fns first refused to void a reconciled receipt (v6/v4). Under the reversal
+  model (00-platform) they never void the original, so a reconciled receipt or `void_check` cheque is reversed
+  instead: the original stays posted and cleared, `reversed_by` is set (the guard only fires on status changes) and
+  the reversal's bank line is outstanding on the next reconciliation. Verified live (v7/v7/v5) and in
+  `supabase/tests/reversal_model_e2e.sql`.
 - `useGLVerification` still ignores its void error (verification tool, low risk).
 - `match-transactions` keys its rate limit on tenant only (`userId: null`) and takes `bank_account_id` from the body
   rather than the reconciliation row. Its header comment calls it service role; it runs as the caller.
@@ -154,7 +154,9 @@ so it failed every real finalize.
 
 ## Cheques
 `create_check`, `void_check` (`usePaymentVouchers`), `generate_recurring_checks` (+ edge wrapper, intentionally
-unscheduled, "Run now" only). PDF `lib/checkPdf.ts`. Check: Dr expense lines / Cr bank.
+unscheduled, "Run now" only). PDF `lib/checkPdf.ts`. Check: Dr expense lines / Cr bank. `void_check` (since
+2026-12-06) keeps the cheque JE posted with `reversed_by`; the reversal has `reversal_of` and is also stored on
+`payment_vouchers.reversal_journal_entry_id`.
 
 ## Invariants & traps
 - `bank_statement_lines` RLS hoisted (fixed). Free-text search against it is a hit-set precompute, not per-row EXISTS.
