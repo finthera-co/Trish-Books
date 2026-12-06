@@ -35,6 +35,12 @@ Purpose: quote → invoice → approval → post → receive payment / credit no
 - `post-payment-received`: `post` (multi-invoice allocation, WHT, realized FX, overpayment → deposit,
   deposit-funded, idempotent via `request_id`) / `void` (NSF reversal).
 - `post-credit-note`: `post` / `void`. Tax recomputed at credit date. Capped at invoice outstanding.
+- **Void / unpost vs bank reconciliation** (2026-12-06): invoice `void` and `unpost`, credit-note `void` and receipt
+  `void` all go through `_shared/journalVoid.ts`. `reconciledBlock()` calls RPC `journal_entry_reconciled_in(je)` before
+  any write and refuses with "This <document> is part of a completed bank reconciliation (statement DD/MM/YYYY). Undo
+  that reconciliation in Banking → Reconciliation first." `voidJournalEntry()` is the first write and stops on an
+  error or 0 rows. `restoreOriginal()` re-posts the original (and drops the reversal header/lines) if the reversal
+  header or lines fail. In practice only receipts touch the bank, so receipts are what this usually blocks.
 - `ar-write-off`: PROVISION / WRITE_OFF (IFRS 9).
 - `send-invoice-email` (Resend, attachments re-signed 30 days) + `resend-webhook` (delivery status).
 - `generate-recurring-invoices` (cron, currently broken, see 00-platform), `invoice-due-reminders` → in-DB `run_invoice_due_reminders()`.
@@ -63,4 +69,10 @@ Purpose: quote → invoice → approval → post → receive payment / credit no
   `paymentTerms`, `paymentMethods`, `paidStamp`, `numberToWords`.
 
 ## Open issues (verify)
-`post-invoice` redeploy for approval chain (2026-08). Recurring-invoice cron dead. Manual JE customer tags not in SOA/recon.
+Recurring-invoice cron dead. Manual JE customer tags not in SOA/recon.
+- Void / unpost flows are multi-step service-role writes, not atomic. The JE void + reversal is guarded and rolled
+  back on failure, but later steps (tax mirror rows, AR rows, deposits, document status) can still fail
+  half-way. Their errors are mostly unchecked (e.g. `reverse_tax_transactions` only logs). Fix: one RPC per flow.
+- `post-invoice` / `post-credit-note` deployed as v6 and `post-payment-received` as v4 on 2026-12-06. v4 also shipped
+  the previously undeployed `assertTenantAccounts` body-account check. The deployed post-invoice matched HEAD
+  beforehand, so the old "approval chain redeploy pending (2026-08)" note is resolved.

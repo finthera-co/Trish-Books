@@ -142,9 +142,11 @@ so it failed every real finalize.
   ~1.4 s warm (8 s limit); the statement-level child guard adds ~70 ms. Re-measure if accounts pass ~50k lines.
 - `reconcile-engine` and `match-transactions` deployed 2026-12-06 as **v5** (`verify_jwt` on) with the status/role
   guards and finalize delegation.
-- Edge fns `post-invoice`, `post-payment-received`, `post-credit-note` void then post a reversal and **ignore the void
-  error**. If the old entry is reconciled, the void is refused but the reversal still posts (double effect). Not
-  redeployed in this change (post-invoice deploy state is unverified); fix: check the void error and abort.
+- (Fixed 2026-12-06) `post-invoice` (void/unpost), `post-credit-note` and `post-payment-received` used to ignore a
+  refused void and post the reversal anyway. They now pre-check with `journal_entry_reconciled_in` and stop on a
+  failed void (`_shared/journalVoid.ts`, see 03-sales-ar). Deployed post-invoice v6, post-credit-note v6,
+  post-payment-received v4 (that deploy also shipped the earlier `assertTenantAccounts` check from HEAD). Not yet
+  exercised against a reconciled document through the UI.
 - `useGLVerification` still ignores its void error (verification tool, low risk).
 - `match-transactions` keys its rate limit on tenant only (`userId: null`) and takes `bank_account_id` from the body
   rather than the reconciliation row. Its header comment calls it service role; it runs as the caller.

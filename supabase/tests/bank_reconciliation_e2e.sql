@@ -118,7 +118,7 @@ DECLARE
   a record; b record; v_std uuid;
   l_dec uuid; l_jan_out uuid; l_jan_in uuid; l_void uuid; l_feb uuid; l_feb2 uuid;
   je_jan_in uuid; je_feb2 uuid;
-  r1 uuid; r2 uuid; r3 uuid; v_adj uuid; v_ok boolean; v_n int; v_res jsonb;
+  r1 uuid; r2 uuid; r3 uuid; v_adj uuid; v_ok boolean; v_n int; v_res jsonb; v_date date; v_date2 date;
 BEGIN
   SELECT * INTO a FROM pg_temp.new_tenant('Recon Alpha');
   SELECT * INTO b FROM pg_temp.new_tenant('Recon Beta');
@@ -219,6 +219,19 @@ BEGIN
   PERFORM pg_temp.raises('gl.delete_reconciled_line',
     format('DELETE FROM public.journal_lines WHERE id = %L', l_jan_in), 'RECON_ENTRY_RECONCILED');
 
+  -- journal_entry_reconciled_in: the pre-check post-invoice / post-credit-note /
+  -- post-payment-received run before voiding. As the tenant's own user, then cross-tenant.
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  v_date := public.journal_entry_reconciled_in(je_jan_in);
+  v_date2 := public.journal_entry_reconciled_in(je_feb2);
+  EXECUTE 'RESET ROLE';
+  PERFORM pg_temp.eq('reconciled_in.date', v_date, '2025-01-31'::date);
+  PERFORM pg_temp.eq('reconciled_in.unreconciled_null', v_date2, NULL::date);
+  PERFORM pg_temp.as_user(b.auth_id);
+  PERFORM pg_temp.raises('reconciled_in.cross_tenant',
+    format('SELECT public.journal_entry_reconciled_in(%L)', je_jan_in), 'TENANT_ACCESS_DENIED');
+  PERFORM pg_temp.as_user(a.auth_id);
+
   -- ══ 6. Next start: no backdating, beginning forced, carry-forward ═════════
   PERFORM pg_temp.raises('start.backdated',
     format('SELECT public.start_bank_reconciliation(%L, %L, 0, 0)', a.bank_id, '2025-01-31'), 'RECON_DATE_NOT_AFTER_LAST');
@@ -277,6 +290,7 @@ BEGIN
                                         FROM public.bank_reconciliations WHERE id = r1), true);
   PERFORM pg_temp.eq('undo.lines_uncleared',
     (SELECT count(*) FROM public.reconciliation_transactions WHERE reconciliation_id = r1 AND cleared)::int, 0);
+  PERFORM pg_temp.eq('reconciled_in.after_undo_null', public.journal_entry_reconciled_in(je_jan_in), NULL::date);
   PERFORM pg_temp.eq('undo.feed_reset',
     (SELECT count(*) FROM public.bank_feed_transactions
       WHERE reconciliation_id = r1 AND status = 'unmatched' AND matched_journal_line_id IS NULL)::int, 1);
