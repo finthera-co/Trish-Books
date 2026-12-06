@@ -85,7 +85,6 @@ export function useReconciliationLogs(reconciliationId?: string) {
 
 export function useCreateReconciliation() {
   const queryClient = useQueryClient();
-  const { appUser } = useAuth();
   return useMutation({
     mutationFn: async (rec: {
       bank_account_id: string;
@@ -96,58 +95,28 @@ export function useCreateReconciliation() {
       interest_earned?: number;
       notes?: string;
     }) => {
+      // One server-side transaction: creates the reconciliation, copies in every
+      // candidate ledger line (posted, <= statement date, not cleared in a completed
+      // reconciliation) and logs the start. Uncleared items carry forward, so there
+      // is no lower date bound. Never page candidates through `.in()` id lists.
+      const { data: reconId, error: rpcError } = await (supabase.rpc as any)("start_bank_reconciliation", {
+        p_bank_account_id: rec.bank_account_id,
+        p_statement_ending_date: rec.statement_ending_date,
+        p_statement_ending_balance: rec.statement_ending_balance,
+        p_beginning_balance: rec.beginning_balance,
+        p_service_charges: rec.service_charges ?? 0,
+        p_interest_earned: rec.interest_earned ?? 0,
+        p_notes: rec.notes ?? null,
+      });
+      if (rpcError) throw rpcError;
+      if (!reconId) throw new Error("Reconciliation was not created");
+
       const { data, error } = await supabase
         .from("bank_reconciliations")
-        .insert({ ...rec, tenant_id: appUser?.tenant_id! })
         .select()
+        .eq("id", reconId as string)
         .single();
       if (error) throw error;
-
-      // Load all journal lines for this bank account up to statement date
-      const { data: journalLines, error: jlError } = await supabase
-        .from("journal_lines")
-        .select("*, journal_entries!inner(entry_date, status, tenant_id)")
-        .eq("account_id", rec.bank_account_id)
-        .lte("journal_entries.entry_date", rec.statement_ending_date)
-        .eq("journal_entries.status", "posted")
-        .eq("journal_entries.tenant_id", appUser?.tenant_id!);
-      if (jlError) throw jlError;
-
-      // Check which lines are already reconciled in previous reconciliations
-      const previouslyReconciled = new Set<string>();
-      if (journalLines && journalLines.length > 0) {
-        const lineIds = journalLines.map((l: any) => l.id);
-        const { data: existing } = await supabase
-          .from("reconciliation_transactions")
-          .select("journal_line_id")
-          .in("journal_line_id", lineIds)
-          .eq("cleared", true);
-        if (existing) existing.forEach((e: any) => previouslyReconciled.add(e.journal_line_id));
-      }
-
-      // Insert unreconciled lines as reconciliation_transactions
-      const unreconciledLines = (journalLines || []).filter(
-        (l: any) => !previouslyReconciled.has(l.id)
-      );
-      if (unreconciledLines.length > 0) {
-        const rows = unreconciledLines.map((l: any) => ({
-          reconciliation_id: data.id,
-          journal_line_id: l.id,
-          cleared: false,
-        }));
-        const { error: insertError } = await supabase
-          .from("reconciliation_transactions")
-          .insert(rows);
-        if (insertError) throw insertError;
-      }
-
-      // Log
-      await supabase.from("reconciliation_logs").insert({
-        reconciliation_id: data.id,
-        user_id: appUser?.id,
-        action: "reconciliation_started",
-      });
-
       return data;
     },
     onSuccess: () => {

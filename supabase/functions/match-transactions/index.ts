@@ -370,15 +370,19 @@ async function fetchOpenInvoices(supabase: any, tenantId: string): Promise<OpenI
   if (!invs || invs.length === 0) return [];
 
   // Compute balance_due via payments_received
+  // Chunked: one `.in()` with every open invoice id overflows the query string.
   const ids = invs.map((i: any) => i.id);
-  const { data: pmts } = await supabase
-    .from("payments_received")
-    .select("invoice_id, amount")
-    .in("invoice_id", ids);
   const paidMap = new Map<string, number>();
-  (pmts || []).forEach((p: any) => {
-    paidMap.set(p.invoice_id, (paidMap.get(p.invoice_id) || 0) + Number(p.amount));
-  });
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data: pmts, error: pErr } = await supabase
+      .from("payments_received")
+      .select("invoice_id, amount")
+      .in("invoice_id", ids.slice(i, i + 100));
+    if (pErr) throw pErr;
+    (pmts || []).forEach((p: any) => {
+      paidMap.set(p.invoice_id, (paidMap.get(p.invoice_id) || 0) + Number(p.amount));
+    });
+  }
 
   return invs
     .map((i: any) => {
@@ -589,16 +593,18 @@ async function arInferenceMatch(
 
         // 7. Add the bank-side journal line into reconciliation_transactions as cleared
         const bankLine = jLines!.find((l: any) => l.account_id === bankAccountId)!;
-        const { data: newReconTxn } = await supabase
+        // Upsert on UNIQUE (reconciliation_id, journal_line_id).
+        const { data: newReconTxn, error: rtErr } = await supabase
           .from("reconciliation_transactions")
-          .insert({
+          .upsert({
             reconciliation_id: reconciliationId,
             journal_line_id: bankLine.id,
             cleared: true,
             cleared_date: bf.transaction_date,
-          })
+          }, { onConflict: "reconciliation_id,journal_line_id" })
           .select()
           .single();
+        if (rtErr) throw rtErr;
 
         // 8. Mark bank feed matched
         await supabase.from("bank_feed_transactions").update({
@@ -870,16 +876,18 @@ async function arAllocationMatch(
       }
 
       // Add bank line as cleared recon transaction
-      const { data: newReconTxn } = await supabase
+      // Upsert on UNIQUE (reconciliation_id, journal_line_id).
+      const { data: newReconTxn, error: rtErr } = await supabase
         .from("reconciliation_transactions")
-        .insert({
+        .upsert({
           reconciliation_id: reconciliationId,
           journal_line_id: bankLine!.id,
           cleared: true,
           cleared_date: bf.transaction_date,
-        })
+        }, { onConflict: "reconciliation_id,journal_line_id" })
         .select()
         .single();
+      if (rtErr) throw rtErr;
 
       await supabase.from("bank_feed_transactions").update({
         status: "matched",
@@ -1089,12 +1097,21 @@ serve(async (req) => {
     if (bfErr) throw bfErr;
 
     // ─── Fetch ledger entries with source info ───
-    const { data: reconTxns, error: rtErr } = await supabase
-      .from("reconciliation_transactions")
-      .select("id, journal_line_id, cleared, journal_lines(id, debit, credit, journal_entries(entry_date, description, reference, source_type, source_id))")
-      .eq("reconciliation_id", reconciliation_id)
-      .eq("cleared", false);
-    if (rtErr) throw rtErr;
+    // Paged; advance by page.length (PostgREST max_rows caps any single read).
+    const reconTxns: any[] = [];
+    for (let from = 0; ; ) {
+      const { data: page, error: rtErr } = await supabase
+        .from("reconciliation_transactions")
+        .select("id, journal_line_id, cleared, journal_lines(id, debit, credit, journal_entries(entry_date, description, reference, source_type, source_id))")
+        .eq("reconciliation_id", reconciliation_id)
+        .eq("cleared", false)
+        .order("id", { ascending: true })
+        .range(from, from + 999);
+      if (rtErr) throw rtErr;
+      if (!page || page.length === 0) break;
+      reconTxns.push(...page);
+      from += page.length;
+    }
 
     const ledgerEntries: LedgerEntry[] = (reconTxns || []).map((rt: any) => {
       const jl = rt.journal_lines;

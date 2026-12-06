@@ -247,7 +247,9 @@ export async function executeRuleAction(
 
   // CLEAR + STAMP
   if (bankLineId) {
-    await supabase.from("reconciliation_transactions").upsert(
+    // Relies on UNIQUE (reconciliation_id, journal_line_id)
+    // (reconciliation_transactions_recon_line_uniq).
+    const { error: rtErr } = await supabase.from("reconciliation_transactions").upsert(
       {
         reconciliation_id: recon.id,
         journal_line_id: bankLineId,
@@ -256,12 +258,12 @@ export async function executeRuleAction(
       },
       { onConflict: "reconciliation_id,journal_line_id" },
     );
+    if (rtErr) throw rtErr;
   }
 
   await supabase
     .from("bank_feed_transactions")
     .update({
-      state: "matched",
       status: "matched",
       matched_journal_line_id: bankLineId,
       match_type: "RULE_AUTO",

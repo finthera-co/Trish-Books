@@ -6,18 +6,26 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { clientIp, enforceRateLimit } from "../_shared/rate-limit.ts";
 import { enumOf, uuid, validateBody } from "../_shared/validate.ts";
 
+// Matching tolerance (amount comparisons between bank and ledger).
 const EPS = 0.01;
+// Balance tolerance: same as the workspace's `canComplete` (< 0.005).
+const BALANCE_EPS = 0.005;
+// PostgREST page size for candidate reads; loops advance by page.length.
+const PAGE = 1000;
+// Max ids per `.in()` filter, to keep query strings short.
+const IN_CHUNK = 100;
 
 // ---------- State machine ----------
+// Keyed on bank_feed_transactions.status, the ONLY feed status column (the old
+// `state` column was dropped in 20261206140000). The lock lives on
+// bank_reconciliations.locked_at, not on feed rows.
 const TRANSITIONS: Record<string, string[]> = {
-  unmatched: ["suggested", "matched"],
+  unmatched: ["suggested", "matched", "rule_matched"],
   suggested: ["matched", "unmatched"],
-  matched: ["cleared", "unmatched"],
-  cleared: ["verified", "matched"],
-  verified: ["reconciled", "cleared"],
-  reconciled: ["locked"],
-  locked: [],
+  matched: ["unmatched"],
+  rule_matched: ["unmatched"],
 };
+const RESOLVED_STATUSES = ["matched", "rule_matched"];
 function assertTransition(from: string, to: string) {
   const allowed = TRANSITIONS[from] ?? [];
   if (!allowed.includes(to)) {
@@ -238,38 +246,156 @@ function matchOne(b: any, candidates: any[], userRules: any[]) {
   );
 }
 
+// ---------- Cleared balance (single definition) ----------
+// cleared_balance = beginning_balance + Σ(debit − credit) over this
+// reconciliation's reconciliation_transactions rows where cleared = true.
+// difference      = statement_ending_balance − cleared_balance.
+// Identical to ReconciliationWorkspace's `summary`. Bank feed amounts are
+// informational only and never gate anything.
+type Ledger = {
+  id: string;
+  account_id: string;
+  journal_entry_id: string;
+  debit: number;
+  credit: number;
+  entry_date: string;
+  je_status: string;
+  je_description: string | null;
+  je_reference: string | null;
+  cleared: boolean;
+  vendor_name: string | null;
+  vendor_id: string | null;
+  bill_no: string | null;
+  is_ap_payment: boolean;
+};
+
+function round2(n: number) {
+  return Math.round(n * 100) / 100;
+}
+
+function clearedFigures(recon: any, ledger: Ledger[]) {
+  const clearedSum = ledger
+    .filter((l) => l.cleared)
+    .reduce((s, l) => s + (l.debit - l.credit), 0);
+  const clearedBalance = round2(Number(recon.beginning_balance) + clearedSum);
+  const difference = round2(Number(recon.statement_ending_balance) - clearedBalance);
+  return { clearedSum: round2(clearedSum), clearedBalance, difference };
+}
+
 // ---------- Invariants ----------
+// (A former `double_entry_balance` check compared the bank account's total
+// debits with its total credits. One account's debits and credits only match
+// when its balance is zero, so it failed every real reconciliation. Removed.)
 type InvResult = { name: string; expected: number; actual: number; delta: number; passed: boolean };
 function checkInvariants(args: {
   beginningBalance: number;
   statementEnding: number;
-  ledgerSignedSum: number;
   clearedSum: number;
-  ledgerDebits: number;
-  ledgerCredits: number;
 }): InvResult[] {
-  const expectedCleared = args.statementEnding - args.beginningBalance;
+  const expectedCleared = round2(args.statementEnding - args.beginningBalance);
+  const delta = round2(expectedCleared - args.clearedSum);
   return [
-    {
-      name: "double_entry_balance",
-      expected: args.ledgerDebits,
-      actual: args.ledgerCredits,
-      delta: args.ledgerDebits - args.ledgerCredits,
-      passed: near(args.ledgerDebits, args.ledgerCredits),
-    },
     {
       name: "cleared_matches_statement_delta",
       expected: expectedCleared,
       actual: args.clearedSum,
-      delta: expectedCleared - args.clearedSum,
-      passed: near(expectedCleared, args.clearedSum),
+      delta,
+      passed: Math.abs(delta) < BALANCE_EPS,
     },
   ];
+}
+
+// ---------- Loaders ----------
+// Candidates are this reconciliation's own reconciliation_transactions rows
+// (copied in by start_bank_reconciliation), never the account's whole history,
+// and never a `.in()` list of line ids.
+async function loadLedger(supabase: any, reconciliationId: string, tenantId: string): Promise<Ledger[]> {
+  const out: Ledger[] = [];
+  let from = 0;
+  for (;;) {
+    const { data, error } = await supabase
+      .from("reconciliation_transactions")
+      .select("id, cleared, journal_line_id, journal_lines!inner(id, account_id, debit, credit, journal_entries!inner(id, entry_date, status, tenant_id, description, reference))")
+      .eq("reconciliation_id", reconciliationId)
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) throw error;
+    const page = data || [];
+    for (const rt of page) {
+      const jl = (rt as any).journal_lines;
+      const je = jl?.journal_entries;
+      if (!jl || !je || je.tenant_id !== tenantId) continue;
+      out.push({
+        id: jl.id,
+        account_id: jl.account_id,
+        journal_entry_id: je.id,
+        debit: Number(jl.debit) || 0,
+        credit: Number(jl.credit) || 0,
+        entry_date: je.entry_date,
+        je_status: je.status,
+        je_description: je.description,
+        je_reference: je.reference,
+        cleared: !!(rt as any).cleared,
+        vendor_name: null,
+        vendor_id: null,
+        bill_no: null,
+        is_ap_payment: false,
+      });
+    }
+    if (page.length === 0) break;
+    from += page.length;
+  }
+  return out;
+}
+
+// Attach AP subledger context (vendor-aware AP matching), in short chunks.
+async function enrichWithAp(supabase: any, ledger: Ledger[], tenantId: string) {
+  const jeIds = [...new Set(ledger.map((l) => l.journal_entry_id))];
+  const byJe = new Map<string, any>();
+  for (let i = 0; i < jeIds.length; i += IN_CHUNK) {
+    const { data, error } = await supabase
+      .from("ap_subledger")
+      .select("journal_id, vendor_id, bill_no, vendors(name)")
+      .in("journal_id", jeIds.slice(i, i + IN_CHUNK))
+      .eq("tenant_id", tenantId);
+    if (error) throw error;
+    for (const a of data || []) byJe.set(a.journal_id, a);
+  }
+  for (const l of ledger) {
+    const ap = byJe.get(l.journal_entry_id);
+    if (ap) {
+      l.is_ap_payment = true;
+      l.vendor_id = ap.vendor_id;
+      l.vendor_name = ap.vendors?.name || null;
+      l.bill_no = ap.bill_no;
+    }
+  }
+}
+
+async function clearLine(supabase: any, reconciliationId: string, lineId: string, date: string) {
+  // Relies on UNIQUE (reconciliation_id, journal_line_id)
+  // (reconciliation_transactions_recon_line_uniq).
+  const { error } = await supabase.from("reconciliation_transactions").upsert(
+    { reconciliation_id: reconciliationId, journal_line_id: lineId, cleared: true, cleared_date: date },
+    { onConflict: "reconciliation_id,journal_line_id" },
+  );
+  if (error) throw error;
+}
+
+async function updateFeed(supabase: any, id: string, patch: Record<string, unknown>) {
+  const { error } = await supabase.from("bank_feed_transactions").update(patch).eq("id", id);
+  if (error) throw error;
 }
 
 // ---------- Main ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+
+  const json = (body: unknown, status = 200, extra: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...corsHeaders, "Content-Type": "application/json", ...extra },
+    });
 
   try {
     const supabase = createClient(
@@ -282,12 +408,7 @@ Deno.serve(async (req) => {
       reconciliation_id: uuid(),
       action:            enumOf(["snapshot", "match", "validate", "finalize"] as const),
     });
-    if (!v.ok) {
-      return new Response(JSON.stringify({ error: v.message, fields: v.errors }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    if (!v.ok) return json({ error: v.message, fields: v.errors }, 400);
     const { reconciliation_id, action } = v.value;
 
     // Resolve the caller before loading anything. This handler runs entirely as
@@ -297,23 +418,13 @@ Deno.serve(async (req) => {
     const authHeader = req.headers.get("Authorization") ?? "";
     const token = authHeader.replace(/^Bearer\s+/i, "");
     const { data: authData } = token ? await supabase.auth.getUser(token) : { data: null };
-    if (!authData?.user) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    if (!authData?.user) return json({ error: "Unauthorized" }, 401);
     const { data: appUser } = await supabase
       .from("users")
       .select("id, tenant_id")
       .eq("auth_user_id", authData.user.id)
       .maybeSingle();
-    if (!appUser?.tenant_id) {
-      return new Response(JSON.stringify({ error: "No tenant context for this user" }), {
-        status: 403,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    if (!appUser?.tenant_id) return json({ error: "No tenant context for this user" }, 403);
 
     // Load reconciliation — scoped to the caller's tenant, so a foreign id is
     // "not found" rather than a working handle on someone else's books.
@@ -327,8 +438,7 @@ Deno.serve(async (req) => {
     if (!recon) throw new Error("Reconciliation not found");
     if (recon.locked_at) throw new Error("Reconciliation is locked");
 
-    // Now keyed on the caller as well as the tenant — previously the tenant came
-    // off the loaded row, which a caller could vary by choosing a different id.
+    // Keyed on the caller as well as the tenant.
     const { blocked, headers: rlHeaders } = await enforceRateLimit(
       supabase,
       "reconcile-engine",
@@ -336,305 +446,228 @@ Deno.serve(async (req) => {
     );
     if (blocked) return blocked;
 
-    // Load ledger lines for this bank account up to statement date
-    const { data: lines, error: lErr } = await supabase
-      .from("journal_lines")
-      .select("id, account_id, debit, credit, journal_entries!inner(id, entry_date, status, tenant_id, description, reference)")
-      .eq("account_id", recon.bank_account_id)
-      .eq("journal_entries.tenant_id", recon.tenant_id)
-      .eq("journal_entries.status", "posted")
-      .lte("journal_entries.entry_date", recon.statement_ending_date);
-    if (lErr) throw lErr;
+    const ledger = await loadLedger(supabase, reconciliation_id, recon.tenant_id);
+    await enrichWithAp(supabase, ledger, recon.tenant_id);
 
-    const ledger = (lines || []).map((l: any) => ({
-      id: l.id,
-      account_id: l.account_id,
-      journal_entry_id: l.journal_entries.id,
-      debit: Number(l.debit) || 0,
-      credit: Number(l.credit) || 0,
-      entry_date: l.journal_entries.entry_date,
-      je_description: l.journal_entries.description,
-      je_reference: l.journal_entries.reference,
-      vendor_name: null as string | null,
-      vendor_id: null as string | null,
-      bill_no: null as string | null,
-      is_ap_payment: false,
-    }));
-
-    // Enrich ledger lines with AP subledger context (vendor-aware AP matching).
-    // For each bank-side line whose JE also touches AP, attach vendor name + bill no.
-    const jeIds = ledger.map((l) => l.journal_entry_id);
-    if (jeIds.length) {
-      const { data: apLinks } = await supabase
-        .from("ap_subledger")
-        .select("journal_id, vendor_id, bill_no, vendors(name)")
-        .in("journal_id", jeIds)
-        .eq("tenant_id", recon.tenant_id);
-      const byJe = new Map<string, any>();
-      for (const a of apLinks || []) byJe.set(a.journal_id, a);
-      for (const l of ledger) {
-        const ap = byJe.get(l.journal_entry_id);
-        if (ap) {
-          l.is_ap_payment = true;
-          l.vendor_id = ap.vendor_id;
-          l.vendor_name = (ap as any).vendors?.name || null;
-          l.bill_no = ap.bill_no;
-        }
-      }
-    }
-
-    // Load bank feed
-    const { data: feed } = await supabase
+    const { data: feed, error: fErr } = await supabase
       .from("bank_feed_transactions")
       .select("*")
       .eq("reconciliation_id", reconciliation_id)
       .eq("is_duplicate", false);
+    if (fErr) throw fErr;
     const bankTxns = feed || [];
 
-    const ledgerDebits = ledger.reduce((s, l) => s + l.debit, 0);
-    const ledgerCredits = ledger.reduce((s, l) => s + l.credit, 0);
-    const ledgerSigned = ledgerDebits - ledgerCredits;
-
-    // ---- ACTION: snapshot ----
-    if (action === "snapshot" || action === "match" || action === "validate" || action === "finalize") {
-      // Always snapshot first
-      const bankSum = bankTxns.reduce((s: number, t: any) => s + Number(t.amount), 0);
-      const clearedSum = bankTxns
-        .filter((t: any) => ["matched", "cleared", "verified", "reconciled"].includes(t.state))
-        .reduce((s: number, t: any) => s + Number(t.amount), 0);
-
-      const snap = {
+    const makeSnapshot = (status: "draft" | "locked") => {
+      const { clearedBalance, difference } = clearedFigures(recon, ledger);
+      return {
         tenant_id: recon.tenant_id,
         reconciliation_id,
         bank_account_id: recon.bank_account_id,
         as_of_date: recon.statement_ending_date,
-        bank_balance: bankSum,
-        ledger_balance: ledgerSigned,
-        cleared_balance: clearedSum,
-        difference: Number(recon.statement_ending_balance) - (Number(recon.beginning_balance) + clearedSum),
+        // Informational only: sum of the imported bank feed rows.
+        bank_balance: round2(bankTxns.reduce((s: number, t: any) => s + Number(t.amount), 0)),
+        // Signed sum of this reconciliation's candidate ledger lines (cleared + open),
+        // not the account's full GL balance.
+        ledger_balance: round2(ledger.reduce((s, l) => s + l.debit - l.credit, 0)),
+        cleared_balance: clearedBalance,
+        difference,
         bank_txn_count: bankTxns.length,
         ledger_line_count: ledger.length,
         payload: { bank_ids: bankTxns.map((t: any) => t.id), ledger_ids: ledger.map((l) => l.id) },
-        status: "draft",
+        status,
+        created_by: appUser.id,
       };
-      const { data: snapRow } = await supabase.from("reconciliation_snapshots").insert(snap).select().single();
+    };
 
-      if (action === "snapshot") {
-        return new Response(JSON.stringify({ ok: true, snapshot: snapRow }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" }, ...rlHeaders,
-        });
-      }
+    // Always snapshot first.
+    const { data: snapRow, error: snapErr } = await supabase
+      .from("reconciliation_snapshots").insert(makeSnapshot("draft")).select().single();
+    if (snapErr) throw snapErr;
 
-      // ---- ACTION: match (deterministic) ----
-      if (action === "match") {
-        // Load active user-defined rules (priority desc)
-        const { data: userRules } = await supabase
-          .from("reconciliation_rules")
-          .select("*")
-          .eq("tenant_id", recon.tenant_id)
-          .eq("is_active", true)
-          .order("priority", { ascending: false });
-        const rules = userRules || [];
+    // ---- ACTION: snapshot ----
+    if (action === "snapshot") return json({ ok: true, snapshot: snapRow }, 200, rlHeaders);
 
-        // Exclude lines already cleared in this or prior reconciliations
-        const lineIds = ledger.map((l) => l.id);
-        const { data: clearedTx } = await supabase
-          .from("reconciliation_transactions")
-          .select("journal_line_id")
-          .in("journal_line_id", lineIds)
-          .eq("cleared", true);
-        const clearedSet = new Set((clearedTx || []).map((c: any) => c.journal_line_id));
-        const open = ledger.filter((l) => !clearedSet.has(l.id));
+    // ---- ACTION: match (deterministic) ----
+    if (action === "match") {
+      const { data: userRules } = await supabase
+        .from("reconciliation_rules")
+        .select("*")
+        .eq("tenant_id", recon.tenant_id)
+        .eq("is_active", true)
+        .order("priority", { ascending: false });
+      const rules = userRules || [];
 
-        let auto = 0, suggested = 0, composite = 0, ruleAutoCreated = 0, apMatched = 0;
-        const results: any[] = [];
+      // Open candidates: not yet cleared, still posted. A line is used at most
+      // once per run, so two bank rows can never claim the same ledger line.
+      const used = new Set<string>();
+      const openNow = () => ledger.filter((l) => !l.cleared && l.je_status === "posted" && !used.has(l.id));
 
-        for (const b of bankTxns.filter((t: any) => t.state === "unmatched")) {
-          const m = matchOne(b, open, rules);
-          if (!m) continue;
+      let auto = 0, suggested = 0, composite = 0, ruleAutoCreated = 0, apMatched = 0;
+      const results: any[] = [];
 
-          if (m.type === "COMPOSITE") {
-            for (const t of (m as any).targets) {
-              await supabase.from("reconciliation_transactions").upsert(
-                { reconciliation_id, journal_line_id: t.id, cleared: true, cleared_date: b.transaction_date },
-                { onConflict: "reconciliation_id,journal_line_id" } as any,
-              );
-            }
-            assertTransition(b.state, "matched");
-            await supabase.from("bank_feed_transactions").update({
-              state: "matched", status: "matched",
-              match_type: "COMPOSITE", match_confidence: m.score,
-              match_metadata: {
-                tier: "COMPOSITE",
-                tier_reason: (m as any).tier_reason,
-                trace: (m as any).trace,
-                targets: (m as any).targets.map((t: any) => t.id),
-              },
-            }).eq("id", b.id);
-            composite++;
-            results.push({ bank_id: b.id, type: "COMPOSITE", score: m.score });
-            continue;
+      for (const b of bankTxns.filter((t: any) => t.status === "unmatched")) {
+        const m = matchOne(b, openNow(), rules);
+        if (!m) continue;
+
+        if (m.type === "COMPOSITE") {
+          const targets = (m as any).targets as Ledger[];
+          for (const t of targets) {
+            await clearLine(supabase, reconciliation_id, t.id, b.transaction_date);
+            t.cleared = true;
+            used.add(t.id);
           }
-
-          // RULE_ONLY: rule fired but no ledger candidate. Delegate ALL JE creation
-          // to the shared executeRuleAction (single source of truth — same code the
-          // primary "AI Match" path uses). It gates on action_create_expense, applies
-          // the sign guard + tax split, enforces balance/period-lock/idempotency, and
-          // clears+stamps the line. When the gate fails it returns a suggest reason.
-          if (m.type === "RULE_ONLY") {
-            const rule = (m as any).rule;
-            const outcome = await executeRuleAction(supabase, recon, b, rule);
-            if (outcome.kind === "posted") {
-              ruleAutoCreated++;
-              results.push({ bank_id: b.id, type: "RULE_AUTO", score: m.score, rule: rule.name });
-            } else {
-              assertTransition(b.state, "suggested");
-              await supabase.from("bank_feed_transactions").update({
-                state: "suggested", status: "suggested",
-                match_type: "RULE_ONLY", match_confidence: m.score,
-                match_metadata: {
-                  tier: "RULE_ONLY",
-                  tier_reason: (m as any).tier_reason,
-                  trace: (m as any).trace,
-                  rule_id: rule.id, rule_name: rule.name, reason: outcome.reason,
-                },
-              }).eq("id", b.id);
-              suggested++;
-              results.push({ bank_id: b.id, type: "RULE_ONLY", score: m.score, rule: rule.name });
-            }
-            continue;
-          }
-
-          const target = (m as any).target;
-          const apMeta = target?.is_ap_payment
-            ? { vendor_id: target.vendor_id, vendor_name: target.vendor_name, bill_no: target.bill_no, ap_payment: true }
-            : {};
-          const ruleMeta = (m as any).rule ? { rule_id: (m as any).rule.id, rule_name: (m as any).rule.name } : {};
-          const meta = {
-            tier: m.type,
-            tier_reason: (m as any).tier_reason,
-            trace: (m as any).trace,
-            ledger_line_id: target?.id,
-            ledger_entry_date: target?.entry_date,
-            ledger_reference: target?.je_reference,
-            ledger_description: target?.je_description,
-            ...apMeta,
-            ...ruleMeta,
-          };
-          if (m.score >= 90) {
-            await supabase.from("reconciliation_transactions").upsert(
-              { reconciliation_id, journal_line_id: target.id, cleared: true, cleared_date: b.transaction_date },
-              { onConflict: "reconciliation_id,journal_line_id" } as any,
-            );
-            assertTransition(b.state, "matched");
-            await supabase.from("bank_feed_transactions").update({
-              state: "matched", status: "matched",
-              matched_journal_line_id: target.id,
-              match_type: m.type, match_confidence: m.score,
-              match_metadata: meta,
-            }).eq("id", b.id);
-            auto++;
-            if (target?.is_ap_payment) apMatched++;
-          } else {
-            assertTransition(b.state, "suggested");
-            await supabase.from("bank_feed_transactions").update({
-              state: "suggested", status: "suggested",
-              matched_journal_line_id: target.id,
-              match_type: m.type, match_confidence: m.score,
-              match_metadata: meta,
-            }).eq("id", b.id);
-            suggested++;
-          }
-          results.push({ bank_id: b.id, type: m.type, score: m.score });
+          assertTransition(b.status, "matched");
+          await updateFeed(supabase, b.id, {
+            status: "matched",
+            match_type: "COMPOSITE", match_confidence: m.score,
+            match_metadata: {
+              tier: "COMPOSITE",
+              tier_reason: (m as any).tier_reason,
+              trace: (m as any).trace,
+              targets: targets.map((t) => t.id),
+            },
+          });
+          composite++;
+          results.push({ bank_id: b.id, type: "COMPOSITE", score: m.score });
+          continue;
         }
 
-        return new Response(JSON.stringify({
-          ok: true, snapshot: snapRow,
-          auto, suggested, composite, rule_auto_created: ruleAutoCreated, ap_matched: apMatched,
-          rules_loaded: rules.length, results,
-        }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        // RULE_ONLY: rule fired but no ledger candidate. Delegate ALL JE creation
+        // to the shared executeRuleAction (same code the "AI Match" path uses).
+        if (m.type === "RULE_ONLY") {
+          const rule = (m as any).rule;
+          const outcome = await executeRuleAction(supabase, recon, b, rule);
+          if (outcome.kind === "posted") {
+            ruleAutoCreated++;
+            results.push({ bank_id: b.id, type: "RULE_AUTO", score: m.score, rule: rule.name });
+          } else {
+            assertTransition(b.status, "suggested");
+            await updateFeed(supabase, b.id, {
+              status: "suggested",
+              match_type: "RULE_ONLY", match_confidence: m.score,
+              match_metadata: {
+                tier: "RULE_ONLY",
+                tier_reason: (m as any).tier_reason,
+                trace: (m as any).trace,
+                rule_id: rule.id, rule_name: rule.name, reason: outcome.reason,
+              },
+            });
+            suggested++;
+            results.push({ bank_id: b.id, type: "RULE_ONLY", score: m.score, rule: rule.name });
+          }
+          continue;
+        }
+
+        const target = (m as any).target as Ledger;
+        const apMeta = target?.is_ap_payment
+          ? { vendor_id: target.vendor_id, vendor_name: target.vendor_name, bill_no: target.bill_no, ap_payment: true }
+          : {};
+        const ruleMeta = (m as any).rule ? { rule_id: (m as any).rule.id, rule_name: (m as any).rule.name } : {};
+        const meta = {
+          tier: m.type,
+          tier_reason: (m as any).tier_reason,
+          trace: (m as any).trace,
+          ledger_line_id: target?.id,
+          ledger_entry_date: target?.entry_date,
+          ledger_reference: target?.je_reference,
+          ledger_description: target?.je_description,
+          ...apMeta,
+          ...ruleMeta,
+        };
+        used.add(target.id);
+        if (m.score >= 90) {
+          await clearLine(supabase, reconciliation_id, target.id, b.transaction_date);
+          target.cleared = true;
+          assertTransition(b.status, "matched");
+          await updateFeed(supabase, b.id, {
+            status: "matched",
+            matched_journal_line_id: target.id,
+            match_type: m.type, match_confidence: m.score,
+            match_metadata: meta,
+          });
+          auto++;
+          if (target.is_ap_payment) apMatched++;
+        } else {
+          assertTransition(b.status, "suggested");
+          await updateFeed(supabase, b.id, {
+            status: "suggested",
+            matched_journal_line_id: target.id,
+            match_type: m.type, match_confidence: m.score,
+            match_metadata: meta,
+          });
+          suggested++;
+        }
+        results.push({ bank_id: b.id, type: m.type, score: m.score });
       }
 
-      // ---- ACTION: validate (invariants) ----
-      const inv = checkInvariants({
-        beginningBalance: Number(recon.beginning_balance),
-        statementEnding: Number(recon.statement_ending_balance),
-        ledgerSignedSum: ledgerSigned,
-        clearedSum,
-        ledgerDebits,
-        ledgerCredits,
-      });
-      const allPassed = inv.every((i) => i.passed);
-
-      // Persist invariant log (immutable)
-      for (const i of inv) {
-        await supabase.from("reconciliation_invariant_log").insert({
-          tenant_id: recon.tenant_id,
-          reconciliation_id,
-          invariant_name: i.name,
-          expected: i.expected, actual: i.actual, delta: i.delta, passed: i.passed,
-        });
-      }
-
-      if (action === "validate") {
-        return new Response(JSON.stringify({ ok: allPassed, invariants: inv, snapshot: snapRow }), {
-          headers: { ...corsHeaders, "Content-Type": "application/json" }, ...rlHeaders,
-        });
-      }
-
-      // ---- ACTION: finalize ----
-      if (!allPassed) {
-        return new Response(JSON.stringify({ ok: false, error: "Invariants failed", invariants: inv }), {
-          status: 422,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-      // Any unresolved bank txns?
-      const unresolved = bankTxns.filter((t: any) => !["matched", "cleared", "verified", "reconciled"].includes(t.state));
-      if (unresolved.length > 0) {
-        return new Response(JSON.stringify({ ok: false, error: "Unresolved bank transactions", unresolved: unresolved.length }), {
-          status: 422,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-
-      // Transition all to locked
-      for (const t of bankTxns) {
-        try { assertTransition(t.state, t.state === "reconciled" ? "locked" : "matched"); } catch { /* tolerate */ }
-      }
-      await supabase.from("bank_feed_transactions")
-        .update({ state: "locked" })
-        .eq("reconciliation_id", reconciliation_id);
-
-      // Lock the reconciliation
-      const { error: lockErr } = await supabase.from("bank_reconciliations").update({
-        status: "reconciled",
-        cleared_balance: clearedSum,
-        difference: 0,
-        locked_at: new Date().toISOString(),
-      }).eq("id", reconciliation_id);
-      if (lockErr) throw lockErr;
-
-      // Final immutable snapshot (status: locked)
-      await supabase.from("reconciliation_snapshots").insert({
-        ...snap,
-        status: "locked",
-      });
-
-      return new Response(JSON.stringify({ ok: true, finalized: true, invariants: inv, cleared: clearedSum }), {
-        headers: { ...corsHeaders, "Content-Type": "application/json" }, ...rlHeaders,
-      });
+      return json({
+        ok: true, snapshot: snapRow,
+        auto, suggested, composite, rule_auto_created: ruleAutoCreated, ap_matched: apMatched,
+        rules_loaded: rules.length, results,
+      }, 200, rlHeaders);
     }
 
-    return new Response(JSON.stringify({ error: "Unknown action" }), {
-      status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+    // ---- ACTION: validate (invariants) ----
+    const { clearedSum, clearedBalance, difference } = clearedFigures(recon, ledger);
+    const inv = checkInvariants({
+      beginningBalance: Number(recon.beginning_balance),
+      statementEnding: Number(recon.statement_ending_balance),
+      clearedSum,
     });
+    const allPassed = inv.every((i) => i.passed);
+
+    // Persist invariant log (immutable)
+    for (const i of inv) {
+      const { error } = await supabase.from("reconciliation_invariant_log").insert({
+        tenant_id: recon.tenant_id,
+        reconciliation_id,
+        invariant_name: i.name,
+        expected: i.expected, actual: i.actual, delta: i.delta, passed: i.passed,
+      });
+      if (error) throw error;
+    }
+
+    if (action === "validate") {
+      return json({ ok: allPassed, invariants: inv, snapshot: snapRow, cleared_balance: clearedBalance, difference }, 200, rlHeaders);
+    }
+
+    // ---- ACTION: finalize ----
+    if (!allPassed) {
+      return json({ ok: false, error: "Invariants failed", invariants: inv, difference }, 422, rlHeaders);
+    }
+    // Same orphan rule as the client finalize: no unresolved bank feed rows.
+    const unresolved = bankTxns.filter((t: any) => !RESOLVED_STATUSES.includes(t.status));
+    if (unresolved.length > 0) {
+      return json({ ok: false, error: "Unresolved bank transactions", unresolved: unresolved.length }, 422, rlHeaders);
+    }
+
+    const now = new Date().toISOString();
+    const { error: lockErr } = await supabase.from("bank_reconciliations").update({
+      status: "reconciled",
+      cleared_balance: clearedBalance,
+      difference: 0,
+      reconciled_by: appUser.id,
+      reconciled_at: now,
+      locked_at: now,
+      locked_by: appUser.id,
+    }).eq("id", reconciliation_id);
+    if (lockErr) throw lockErr;
+
+    // Final immutable snapshot (status: locked)
+    const { error: lockSnapErr } = await supabase
+      .from("reconciliation_snapshots").insert(makeSnapshot("locked"));
+    if (lockSnapErr) throw lockSnapErr;
+
+    await supabase.from("reconciliation_logs").insert({
+      reconciliation_id,
+      user_id: appUser.id,
+      action: "reconciliation_completed",
+      details: { via: "reconcile-engine", cleared_balance: clearedBalance },
+    });
+
+    return json({ ok: true, finalized: true, invariants: inv, cleared_balance: clearedBalance }, 200, rlHeaders);
   } catch (e: any) {
     console.error("reconcile-engine error", e);
-    return new Response(JSON.stringify({ error: e.message }), {
-      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return json({ error: e?.message ?? "Unknown error" }, 500);
   }
 });
