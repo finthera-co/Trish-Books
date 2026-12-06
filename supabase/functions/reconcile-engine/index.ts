@@ -436,7 +436,25 @@ Deno.serve(async (req) => {
       .maybeSingle();
     if (rErr) throw rErr;
     if (!recon) throw new Error("Reconciliation not found");
-    if (recon.locked_at) throw new Error("Reconciliation is locked");
+    // Only an in-progress, unlocked reconciliation can be driven. Completed ones are
+    // locked; discarded ones are an audit trail only.
+    if (recon.status !== "in_progress" || recon.locked_at) {
+      return json({ error: `Reconciliation is ${recon.locked_at ? "locked" : recon.status}` }, 409);
+    }
+
+    // A client acting as the caller (anon key + caller JWT): used for the role check
+    // and for finalize, which must go through complete_bank_reconciliation so the
+    // server-side completion rules (and the caller's role) apply.
+    const userClient = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_ANON_KEY")!,
+      { auth: { persistSession: false }, global: { headers: { Authorization: authHeader } } },
+    );
+    if (action === "match" || action === "finalize") {
+      const { data: canWrite, error: cwErr } = await userClient.rpc("can_write_banking");
+      if (cwErr) throw cwErr;
+      if (!canWrite) return json({ error: "You do not have permission to change bank reconciliations" }, 403);
+    }
 
     // Keyed on the caller as well as the tenant.
     const { blocked, headers: rlHeaders } = await enforceRateLimit(
@@ -635,37 +653,30 @@ Deno.serve(async (req) => {
     if (!allPassed) {
       return json({ ok: false, error: "Invariants failed", invariants: inv, difference }, 422, rlHeaders);
     }
-    // Same orphan rule as the client finalize: no unresolved bank feed rows.
+    // Early, more detailed answer; complete_bank_reconciliation enforces the same rule.
     const unresolved = bankTxns.filter((t: any) => !RESOLVED_STATUSES.includes(t.status));
     if (unresolved.length > 0) {
       return json({ ok: false, error: "Unresolved bank transactions", unresolved: unresolved.length }, 422, rlHeaders);
     }
 
-    const now = new Date().toISOString();
-    const { error: lockErr } = await supabase.from("bank_reconciliations").update({
-      status: "reconciled",
-      cleared_balance: clearedBalance,
-      difference: 0,
-      reconciled_by: appUser.id,
-      reconciled_at: now,
-      locked_at: now,
-      locked_by: appUser.id,
-    }).eq("id", reconciliation_id);
-    if (lockErr) throw lockErr;
+    // Delegate: complete_bank_reconciliation re-checks balance (the one cleared
+    // formula), closed period and unresolved feed rows, sets locked_at, and logs.
+    const { data: done, error: completeErr } = await userClient.rpc("complete_bank_reconciliation", {
+      p_reconciliation_id: reconciliation_id,
+    });
+    if (completeErr) {
+      const msg = completeErr.message ?? "Could not complete reconciliation";
+      const status = /RECON_FORBIDDEN/.test(msg) ? 403 : /^RECON_/.test(msg) ? 422 : 500;
+      return json({ ok: false, error: msg.replace(/^RECON_[A-Z_]+:\s*/, ""), code: msg.match(/^RECON_[A-Z_]+/)?.[0] }, status, rlHeaders);
+    }
 
-    // Final immutable snapshot (status: locked)
+    // Final immutable snapshot (status: locked). The reconciliation is already
+    // committed as completed, so a failure here is logged, not surfaced as a 500.
     const { error: lockSnapErr } = await supabase
       .from("reconciliation_snapshots").insert(makeSnapshot("locked"));
-    if (lockSnapErr) throw lockSnapErr;
+    if (lockSnapErr) console.error("reconcile-engine: locked snapshot failed", lockSnapErr);
 
-    await supabase.from("reconciliation_logs").insert({
-      reconciliation_id,
-      user_id: appUser.id,
-      action: "reconciliation_completed",
-      details: { via: "reconcile-engine", cleared_balance: clearedBalance },
-    });
-
-    return json({ ok: true, finalized: true, invariants: inv, cleared_balance: clearedBalance }, 200, rlHeaders);
+    return json({ ok: true, finalized: true, invariants: inv, cleared_balance: (done as any)?.cleared_balance ?? clearedBalance }, 200, rlHeaders);
   } catch (e: any) {
     console.error("reconcile-engine error", e);
     return json({ error: e?.message ?? "Unknown error" }, 500);

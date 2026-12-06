@@ -246,7 +246,8 @@ export default function ReconciliationWorkspace({ reconciliationId, onBack }: Pr
     return map;
   }, [bankFeeds, transactions]);
 
-  const isReconciled = recon?.status === "reconciled";
+  // Anything not in progress (reconciled, discarded) is read-only; the DB enforces it too.
+  const isReconciled = !!recon && recon.status !== "in_progress";
   const canComplete = Math.abs(summary.difference) < 0.005 && !(hasBankFeeds && hasOrphanBankTxns);
 
   // ── Bank feed search / filter / selection ──────────────────────────────────
@@ -317,7 +318,8 @@ export default function ReconciliationWorkspace({ reconciliationId, onBack }: Pr
   };
 
   const handleComplete = () => {
-    completeRecon.mutate({ id: reconciliationId, clearedBalance: summary.clearedBalance });
+    // The server re-checks balance, period and feed rows; the button state is only a hint.
+    completeRecon.mutate({ id: reconciliationId });
   };
 
   const handleAddAdjustment = async () => {

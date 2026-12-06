@@ -10,6 +10,7 @@ export function useBankReconciliations() {
       const { data, error } = await supabase
         .from("bank_reconciliations")
         .select("*, accounts(account_name, account_code), users!bank_reconciliations_reconciled_by_fkey(first_name, last_name)")
+        .neq("status", "discarded")
         .order("created_at", { ascending: false });
       if (error) throw error;
       return data;
@@ -123,7 +124,7 @@ export function useCreateReconciliation() {
       queryClient.invalidateQueries({ queryKey: ["bank_reconciliations"] });
       toast.success("Reconciliation started");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(reconErrorMessage(e)),
   });
 }
 
@@ -152,197 +153,110 @@ export function useToggleClearTransaction() {
   });
 }
 
+// Server errors arrive as "RECON_CODE: human message"; show the human part.
+export function reconErrorMessage(e: unknown): string {
+  const msg = (e as { message?: string })?.message ?? String(e);
+  const m = /^RECON_[A-Z_]+:\s*(.*)$/s.exec(msg);
+  return m ? m[1] : msg;
+}
+
+function invalidateRecon(queryClient: ReturnType<typeof useQueryClient>, id?: string) {
+  queryClient.invalidateQueries({ queryKey: ["bank_reconciliations"] });
+  queryClient.invalidateQueries({ queryKey: ["last_reconciliation"] });
+  if (id) {
+    queryClient.invalidateQueries({ queryKey: ["bank_reconciliation", id] });
+    queryClient.invalidateQueries({ queryKey: ["reconciliation_transactions", id] });
+    queryClient.invalidateQueries({ queryKey: ["reconciliation_logs", id] });
+    queryClient.invalidateQueries({ queryKey: ["bank_feed_transactions", id] });
+  }
+}
+
+// complete_bank_reconciliation decides on the server: balanced (one cleared
+// formula), period open, no unmatched/suggested feed rows. Sets locked_at.
 export function useCompleteReconciliation() {
   const queryClient = useQueryClient();
-  const { appUser } = useAuth();
   return useMutation({
-    mutationFn: async ({ id, clearedBalance }: { id: string; clearedBalance: number }) => {
-      // Fetch reconciliation for period lock check
-      const { data: recon, error: reconErr } = await supabase
-        .from("bank_reconciliations")
-        .select("tenant_id, statement_ending_date")
-        .eq("id", id)
-        .single();
-      if (reconErr) throw reconErr;
-
-      // Period lock enforcement
-      const { data: closedPeriods } = await supabase
-        .from("fiscal_periods")
-        .select("name")
-        .eq("tenant_id", recon.tenant_id)
-        .eq("status", "closed")
-        .lte("period_start", recon.statement_ending_date)
-        .gte("period_end", recon.statement_ending_date)
-        .limit(1);
-      if (closedPeriods && closedPeriods.length > 0) {
-        throw new Error(`Cannot finalize: fiscal period "${closedPeriods[0].name}" is closed.`);
-      }
-
-      // No-orphan enforcement: check for unresolved bank feed txns
-      const { data: orphans } = await supabase
-        .from("bank_feed_transactions")
-        .select("id")
-        .eq("reconciliation_id", id)
-        .in("status", ["unmatched", "suggested"])
-        .eq("is_duplicate", false)
-        .limit(1);
-      if (orphans && orphans.length > 0) {
-        throw new Error("Cannot finalize: unresolved bank feed transactions exist. Match or delete them first.");
-      }
-
-      const { error } = await supabase
-        .from("bank_reconciliations")
-        .update({
-          status: "reconciled",
-          cleared_balance: clearedBalance,
-          difference: 0,
-          reconciled_by: appUser?.id,
-          reconciled_at: new Date().toISOString(),
-        })
-        .eq("id", id);
-      if (error) throw error;
-
-      await supabase.from("reconciliation_logs").insert({
-        reconciliation_id: id,
-        user_id: appUser?.id,
-        action: "reconciliation_completed",
+    mutationFn: async ({ id }: { id: string }) => {
+      const { data, error } = await (supabase.rpc as any)("complete_bank_reconciliation", {
+        p_reconciliation_id: id,
       });
+      if (error) throw error;
+      return data as { reconciliation_id: string; cleared_balance: number; difference: number };
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["bank_reconciliations"] });
+    onSuccess: (_, { id }) => {
+      invalidateRecon(queryClient, id);
       toast.success("Reconciliation completed");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(reconErrorMessage(e)),
   });
 }
 
+// Only the latest reconciliation of an account can be undone (server-enforced).
 export function useUndoReconciliation() {
   const queryClient = useQueryClient();
-  const { appUser } = useAuth();
   return useMutation({
     mutationFn: async (id: string) => {
-      // Unmark all cleared transactions
-      const { error: txError } = await supabase
-        .from("reconciliation_transactions")
-        .update({ cleared: false, cleared_date: null })
-        .eq("reconciliation_id", id);
-      if (txError) throw txError;
-
-      const { error } = await supabase
-        .from("bank_reconciliations")
-        .update({
-          status: "in_progress",
-          reconciled_by: null,
-          reconciled_at: null,
-          cleared_balance: 0,
-        })
-        .eq("id", id);
+      const { error } = await (supabase.rpc as any)("undo_bank_reconciliation", { p_reconciliation_id: id });
       if (error) throw error;
-
-      await supabase.from("reconciliation_logs").insert({
-        reconciliation_id: id,
-        user_id: appUser?.id,
-        action: "reconciliation_undone",
-      });
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["bank_reconciliations"] });
+    onSuccess: (_, id) => {
+      invalidateRecon(queryClient, id);
       toast.success("Reconciliation undone");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(reconErrorMessage(e)),
   });
 }
 
+// Soft discard of an in-progress reconciliation: releases its candidate lines and
+// statement rows; the row and its audit trail stay with status 'discarded'.
+export function useDiscardReconciliation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await (supabase.rpc as any)("discard_bank_reconciliation", { p_reconciliation_id: id });
+      if (error) throw error;
+    },
+    onSuccess: (_, id) => {
+      invalidateRecon(queryClient, id);
+      toast.success("Reconciliation discarded");
+    },
+    onError: (e: Error) => toast.error(reconErrorMessage(e)),
+  });
+}
+
+// One transaction on the server: JE + lines + adjustment row + cleared bank line + log.
 export function useCreateReconciliationAdjustment() {
   const queryClient = useQueryClient();
-  const { appUser } = useAuth();
   return useMutation({
     mutationFn: async (adj: {
       reconciliation_id: string;
-      bank_account_id: string;
+      bank_account_id?: string;
       account_id: string;
       amount: number;
       description: string;
       adjustment_type: "charge" | "interest";
       date: string;
     }) => {
-      // Create journal entry for the adjustment
-      const isCharge = adj.adjustment_type === "charge";
-      const { data: je, error: jeError } = await supabase
-        .from("journal_entries")
-        .insert({
-          tenant_id: appUser?.tenant_id!,
-          description: adj.description,
-          entry_date: adj.date,
-          reference: `RECON-ADJ`,
-          created_by: appUser?.id,
-          status: "posted",
-        })
-        .select()
-        .single();
-      if (jeError) throw jeError;
-
-      // Double entry: charge debits expense, credits bank; interest debits bank, credits income
-      const lines = isCharge
-        ? [
-            { journal_entry_id: je.id, account_id: adj.account_id, debit: adj.amount, credit: 0 },
-            { journal_entry_id: je.id, account_id: adj.bank_account_id, debit: 0, credit: adj.amount },
-          ]
-        : [
-            { journal_entry_id: je.id, account_id: adj.bank_account_id, debit: adj.amount, credit: 0 },
-            { journal_entry_id: je.id, account_id: adj.account_id, debit: 0, credit: adj.amount },
-          ];
-      const { error: linesError } = await supabase.from("journal_lines").insert(lines);
-      if (linesError) throw linesError;
-
-      // Record the adjustment
-      const { data: adjData, error: adjError } = await supabase
-        .from("reconciliation_adjustments")
-        .insert({
-          reconciliation_id: adj.reconciliation_id,
-          journal_entry_id: je.id,
-          amount: adj.amount,
-          description: adj.description,
-          adjustment_type: adj.adjustment_type,
-        })
-        .select()
-        .single();
-      if (adjError) throw adjError;
-
-      // Add the new journal lines as reconciliation transactions (auto-cleared)
-      const { data: newLines } = await supabase
-        .from("journal_lines")
-        .select("id")
-        .eq("journal_entry_id", je.id)
-        .eq("account_id", adj.bank_account_id);
-      if (newLines && newLines.length > 0) {
-        await supabase.from("reconciliation_transactions").insert(
-          newLines.map((l: any) => ({
-            reconciliation_id: adj.reconciliation_id,
-            journal_line_id: l.id,
-            cleared: true,
-            cleared_date: adj.date,
-          }))
-        );
-      }
-
-      await supabase.from("reconciliation_logs").insert({
-        reconciliation_id: adj.reconciliation_id,
-        user_id: appUser?.id,
-        action: "adjustment_added",
-        details: { type: adj.adjustment_type, amount: adj.amount },
+      const { data, error } = await (supabase.rpc as any)("add_reconciliation_adjustment", {
+        p_reconciliation_id: adj.reconciliation_id,
+        p_account_id: adj.account_id,
+        p_amount: adj.amount,
+        p_type: adj.adjustment_type,
+        p_description: adj.description,
+        p_date: adj.date,
       });
-
-      return adjData;
+      if (error) throw error;
+      return data as string;
     },
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ["reconciliation_transactions", variables.reconciliation_id] });
       queryClient.invalidateQueries({ queryKey: ["reconciliation_adjustments", variables.reconciliation_id] });
+      queryClient.invalidateQueries({ queryKey: ["reconciliation_logs", variables.reconciliation_id] });
       queryClient.invalidateQueries({ queryKey: ["journal_entries"] });
       queryClient.invalidateQueries({ queryKey: ["period_account_movements"] });
       toast.success("Adjustment added");
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error) => toast.error(reconErrorMessage(e)),
   });
 }
 

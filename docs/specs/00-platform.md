@@ -64,6 +64,12 @@
 - **Parent accounts accept postings** (QuickBooks parity, 2026-12-01). `is_postable` only means "has no
   children" and is used to *prefer* leaves in auto-matching. Never use it to block posting or filter pickers.
 - No year-end closing entries. P&L balances accumulate forever, and reports compensate.
+- **Reconciled GL rows are frozen** (2026-12-06). A journal line cleared in a `reconciled` bank
+  reconciliation cannot be edited (debit/credit/account/entry) or deleted (`trg_guard_reconciled_journal_line`),
+  and its entry cannot leave `posted` (`trg_guard_reconciled_journal_entry`), so voids raise
+  `RECON_ENTRY_RECONCILED`. No session flag (`app.bank_import_bulk` etc.) skips it. Every void path must check
+  the update's error; undo the reconciliation (latest only) to change such an entry. Lines in an *in-progress*
+  reconciliation can still be voided, but their RESTRICT FKs block deleting them until it is discarded.
 - Account types (`src/lib/accountTypes.ts`): Asset, Liability, Equity, Income, Cost of Goods Sold,
   Expense, Other Income, Other Expense. Normal side via `getNormalBalance(type, isContra)` /
   `netAccountBalance()` in `src/lib/accountBalances.ts`.

@@ -191,7 +191,7 @@ export function useSaveAccountOpeningBalance() {
         const lines = (je.journal_lines || []) as any[];
         const hasAccount = lines.some((l: any) => l.account_id === accountId);
         if (hasAccount) {
-          await supabase
+          const { error: voidErr } = await supabase
             .from("journal_entries")
             .update({
               status: "voided",
@@ -201,6 +201,7 @@ export function useSaveAccountOpeningBalance() {
             })
             .eq("id", je.id)
             .eq("tenant_id", appUser.tenant_id);
+          if (voidErr) throw voidErr;
         }
       }
 

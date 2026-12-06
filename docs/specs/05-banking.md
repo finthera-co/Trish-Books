@@ -44,37 +44,82 @@ Edge fns `match-transactions` (1.2k L, "AI Match": feed ↔ GL/AR, rules, AR inf
 `useReconciliationEngine`, `useReconciliationRules`. `_shared/ruleActions.ts` (rule JE auto-post, used by both fns).
 UI: `BankReconciliation.tsx` → `bank-reconciliation/ReconciliationSetup` → `ReconciliationWorkspace`.
 
-**Lifecycle**
-1. *Start*: `useCreateReconciliation` → RPC `start_bank_reconciliation(p_bank_account_id, p_statement_ending_date,
+**Lifecycle** (statuses `in_progress → reconciled`, or `in_progress → discarded`; CHECK `bank_reconciliations_status_check`)
+All reconciliation state changes are SECURITY DEFINER RPCs: tenant from the row + `assert_tenant_access`, role via
+`assert_banking_writer()`, author ids via `users.auth_user_id`. Errors are `RECON_<CODE>: message`; the client shows
+the message part (`reconErrorMessage` in `useBankReconciliation`).
+1. *Start*: `useCreateReconciliation` → `start_bank_reconciliation(p_bank_account_id, p_statement_ending_date,
    p_statement_ending_balance, p_beginning_balance, p_service_charges=0, p_interest_earned=0, p_notes=null) → uuid`.
-   SECURITY DEFINER; tenant comes from the account row + `assert_tenant_access`. In one transaction it inserts the
-   reconciliation, copies candidate lines into `reconciliation_transactions` (posted, `entry_date <= statement date`,
-   **no lower date bound**, excluding lines `cleared` in a reconciliation whose `status='reconciled'`), and logs
-   `reconciliation_started` with `details.candidate_lines`. Beginning balance = last reconciled
-   `statement_ending_balance` (first one: user-entered).
+   Per-account advisory lock. Refuses `RECON_IN_PROGRESS_EXISTS` (one in progress per account, backed by the partial
+   unique index `bank_reconciliations_one_in_progress`) and `RECON_DATE_NOT_AFTER_LAST` (statement date must be after
+   the latest `reconciled` one). **Beginning balance is forced** to the previous reconciled `statement_ending_balance`;
+   `p_beginning_balance` is used only for an account's first reconciliation. Copies candidate lines into
+   `reconciliation_transactions` (posted, `entry_date <= statement date`, **no lower date bound**, excluding lines
+   `cleared` in a `reconciled` reconciliation). Logs `reconciliation_started` (`candidate_lines`, `beginning_balance`,
+   `beginning_balance_forced`).
 2. *Match*: AI Match (`match-transactions`), Engine Match (`reconcile-engine action=match`), or manual (checkbox /
-   `useBankFeeds` approve). All read candidates from this reconciliation's `reconciliation_transactions` rows, paged
-   by `page.length`, never from the account's full history.
-3. *Finalize*: client `useCompleteReconciliation` (sets `status='reconciled'`, no lock) or engine `action=finalize`
-   (checks invariant + no unresolved feed rows, sets `status`, `reconciled_by/at`, `locked_at/by`, writes a `locked`
-   snapshot). 4. *Undo*: `useUndoReconciliation` (client).
+   `useBankFeeds`). All read candidates from this reconciliation's `reconciliation_transactions`, paged by
+   `page.length`. Both edge fns return 409 unless the reconciliation is `in_progress` and unlocked, and 403 unless
+   `can_write_banking()`; both checks run before anything is posted.
+3. *Adjust*: `useCreateReconciliationAdjustment` → `add_reconciliation_adjustment(p_reconciliation_id, p_account_id,
+   p_amount, p_type 'charge'|'interest', p_description, p_date) → uuid` (adjustment id). One transaction: JE
+   (`reference 'RECON-ADJ'`, `source_type 'reconciliation_adjustment'`, `source_id` = adjustment id,
+   `is_system_generated`) + lines (charge Dr account / Cr bank; interest Dr bank / Cr account) + adjustment row +
+   bank line cleared + log. Refuses other-tenant or bank account (`RECON_BAD_ACCOUNT`) and closed periods.
+4. *Complete*: `useCompleteReconciliation({id})` or engine `action=finalize`, both → `complete_bank_reconciliation(id)
+   → jsonb`. Server decides: `RECON_NOT_BALANCED` (one cleared formula, round 2, |diff| ≥ 0.005), `RECON_PERIOD_CLOSED`
+   (`fiscal_period_is_closed` on the statement date), `RECON_UNRESOLVED_FEED` (non-duplicate `unmatched|suggested`
+   feed rows). Sets `status='reconciled'`, `cleared_balance`, `difference 0`, `reconciled_by/at`, **`locked_at/by`**,
+   logs `reconciliation_completed`. The engine calls it as the caller (anon key + caller JWT), keeps its invariant
+   check first, then writes the `locked` snapshot (non-fatal if that insert fails).
+5. *Undo*: `useUndoReconciliation` → `undo_bank_reconciliation(id)`. Only the **latest** non-discarded reconciliation
+   of the account (`RECON_NOT_LATEST`), period open. Reopens (clears `locked_at/by`, `reconciled_*`), un-clears lines,
+   resets feed rows to `unmatched` with match fields null, logs. The UI shows Undo only on the latest row per account.
+6. *Discard*: `useDiscardReconciliation` → `discard_bank_reconciliation(id)`, in-progress only. **Soft**: deletes the
+   reconciliation's `reconciliation_transactions` and `bank_feed_transactions` (they hold RESTRICT FKs to
+   `journal_lines`), sets `status='discarded'`, logs `reconciliation_discarded` with the adjustment JE ids. Row,
+   logs, adjustments, snapshots and invariant log remain (snapshots/invariant log are immutable by trigger, so a hard
+   delete would fail). Adjustment JEs stay posted; the user voids them separately. `useBankReconciliations` hides
+   `discarded` rows.
 
-**Cleared balance: one definition, used by the workspace and the engine**
+**Cleared balance: one definition, used by the workspace, the engine and `complete_bank_reconciliation`**
 `cleared_balance = beginning_balance + Σ(journal_lines.debit − credit)` over this reconciliation's
-`reconciliation_transactions` with `cleared = true`; `difference = statement_ending_balance − cleared_balance`;
-balanced when `|difference| < 0.005`. Bank feed sums are stored in snapshots (`bank_balance`) for information only
-and never gate finalize. Snapshot `ledger_balance` = signed sum of the reconciliation's candidate lines, not the full GL balance.
+`reconciliation_transactions` with `cleared = true` (`reconciliation_cleared_sum(id)`, service_role only);
+`difference = statement_ending_balance − cleared_balance`; balanced when `|difference| < 0.005`. Bank feed sums are
+stored in snapshots (`bank_balance`) for information only and never gate completion. Snapshot `ledger_balance` = signed
+sum of the reconciliation's candidate lines, not the full GL balance.
 
 **Engine invariants**: only `cleared_matches_statement_delta` (expected `ending − beginning`, actual cleared sum).
 A `double_entry_balance` check (bank account Σdebit = Σcredit) was removed 2026-12-06: it holds only at a zero balance,
 so it failed every real finalize.
+
+**Write model and protection**
+- `bank_reconciliations`, `reconciliation_adjustments`: **RPC-only**. SELECT policy only (wrapped
+  `(SELECT get_user_tenant_id())` / `(SELECT is_super_admin())`); INSERT/UPDATE/DELETE revoked from anon/authenticated.
+- `reconciliation_transactions`, `bank_feed_transactions`, `reconciliation_logs` (insert): caller-writable (manual
+  checkbox, `useBankFeeds`, `match-transactions`) for **banking writers** only: policies require
+  `(SELECT can_write_banking())` + own tenant.
+- `can_write_banking()` mirrors `usePermissions.canEdit("banking")`: Super/Primary/Company Admin yes; Reports Only,
+  Time Tracking, Employee no; others need `user_permissions` module `banking` at `full_access|create_edit` (the table
+  is empty today, so Accountant / Staff / Standard User are refused). `assert_banking_writer()` raises
+  `RECON_FORBIDDEN` for anon/authenticated callers without it; machine callers pass.
+- `guard_reconciliation_child_write_stmt()`: **statement-level** AFTER triggers with transition tables
+  (`trg_guard_recon_tx_ins|upd|del`, `trg_guard_bank_feed_ins|upd|del`). Any insert/update/delete touching a child
+  row whose reconciliation (old or new) exists and is not `in_progress` or is locked raises `RECON_LOCKED`
+  (service_role included). Rows with `reconciliation_id` null, or whose reconciliation is gone, are unaffected.
+  Keep it statement-level: the per-row version cost ~one parent lookup per candidate line on `start`.
+- GL freeze (see 00-platform): `trg_guard_reconciled_journal_entry` (void / status change) and
+  `trg_guard_reconciled_journal_line` (edit / delete) raise `RECON_ENTRY_RECONCILED` for lines cleared in a
+  `reconciled` reconciliation. Lines in an in-progress reconciliation can be voided; their RESTRICT FKs still block
+  `delete_journal_entry` and `undo_bank_statement_batch` until the reconciliation is discarded.
+- `trg_block_locked_recon` raises only when both OLD and NEW `locked_at` are set, so undo can unlock.
 
 **Data model notes**
 - `reconciliation_transactions`: `UNIQUE (reconciliation_id, journal_line_id)` (`reconciliation_transactions_recon_line_uniq`);
   partial index `idx_recon_tx_line_cleared (journal_line_id) WHERE cleared`.
 - `bank_feed_transactions.status` is the **only** feed status: `unmatched | suggested | matched | rule_matched`
   (CHECK `bank_feed_transactions_status_check`). Resolved = `matched | rule_matched`. The old `state` column was dropped.
-  The lock lives on `bank_reconciliations.locked_at` (trigger `trg_block_locked_recon`), never on feed rows.
+  The lock lives on `bank_reconciliations.locked_at`, never on feed rows.
 - Tests: `supabase/tests/bank_reconciliation_e2e.sql` (run by `npm run test:db`).
 
 **Traps**
@@ -83,24 +128,27 @@ so it failed every real finalize.
   work in SQL, or chunk at ≤ 100 (`reconcile-engine` `enrichWithAp`, `match-transactions` `fetchOpenInvoices`).
 - Don't add a lower date bound to candidate selection: old uncleared items must carry forward.
 - Within one engine match run a ledger line is claimed at most once (`used` set), so two bank rows can't clear the same line.
+- In a trigger function with transition tables, name `new_rows` / `old_rows` only inside a nested `IF TG_OP ...`
+  block. `IF TG_OP = 'X' AND EXISTS (SELECT … FROM old_rows)` is planned as a whole and fails with 42P01 on INSERT.
+- In `undo_bank_reconciliation` the parent is reopened *before* children are touched; in discard the children go
+  *before* the status change. Reverse either order and the child-row trigger refuses.
+- Don't write `bank_reconciliations` from the client or an edge fn's service-role client; add or extend an RPC.
 
 **Open issues (2026-12-06)**
-- Migration `20261206140000_reconciliation_blocking_fixes.sql` **applied 2026-12-06** (via the SQL editor, so it is
-  not in `supabase_migrations` history). `bank_reconciliation_e2e.sql` passed against the live schema (rolled back).
-  `start_bank_reconciliation` on the largest bank account (32,916 lines) ran in 3.2 s as `authenticated` (8 s limit);
-  re-measure if accounts grow much past ~60k lines.
-- `reconcile-engine` and `match-transactions` **deployed 2026-12-06** (both v4, `verify_jwt` on, include the updated
-  `_shared/ruleActions.ts`). Not yet exercised end-to-end through the UI with a real statement.
-- Completion gating is client-side only (difference, closed period, orphan feed rows); client finalize does not set `locked_at`.
-- Complete / undo / adjustment are multi-step client writes, not atomic (adjustment posts its JE before recording itself).
-- Any past reconciliation can be undone, breaking the beginning-balance chain; undo doesn't reset feed statuses and
-  can't run on an engine-locked reconciliation (lock trigger).
-- Voiding a JE with reconciled lines isn't blocked (only `delete_journal_entry` guards).
-- No guard against two in-progress reconciliations per account or a statement date before the last reconciled one.
-- Write RLS policies are tenant-only (no role check) and use the unwrapped per-row helper form.
-- `match-transactions` runs as the caller (anon key + caller JWT, so RLS applies; its "service role" comment is
-  wrong) but keys its rate limit on tenant only (`userId: null`), and takes `bank_account_id` from the body rather
-  than the reconciliation row.
+- Migrations `20261206140000_reconciliation_blocking_fixes.sql`, `20261206160000_reconciliation_integrity.sql` and
+  `20261206170000_reconciliation_child_guard_statement_level.sql` were applied via the SQL editor, so they are not in
+  `supabase_migrations` history. `bank_reconciliation_e2e.sql` passes against the live schema (rolled back).
+- `start_bank_reconciliation` on the largest bank account (32,916 lines), as `authenticated`: ~5 s cold cache,
+  ~1.4 s warm (8 s limit); the statement-level child guard adds ~70 ms. Re-measure if accounts pass ~50k lines.
+- `reconcile-engine` and `match-transactions` deployed 2026-12-06 as **v5** (`verify_jwt` on) with the status/role
+  guards and finalize delegation.
+- Edge fns `post-invoice`, `post-payment-received`, `post-credit-note` void then post a reversal and **ignore the void
+  error**. If the old entry is reconciled, the void is refused but the reversal still posts (double effect). Not
+  redeployed in this change (post-invoice deploy state is unverified); fix: check the void error and abort.
+- `useGLVerification` still ignores its void error (verification tool, low risk).
+- `match-transactions` keys its rate limit on tenant only (`userId: null`) and takes `bank_account_id` from the body
+  rather than the reconciliation row. Its header comment calls it service role; it runs as the caller.
+- Not yet exercised end-to-end through the UI with a real statement.
 
 ## Cheques
 `create_check`, `void_check` (`usePaymentVouchers`), `generate_recurring_checks` (+ edge wrapper, intentionally

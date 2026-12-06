@@ -1059,13 +1059,23 @@ serve(async (req) => {
     // ─── Fetch reconciliation for tenant context ───
     const { data: recon, error: reconErr } = await supabase
       .from("bank_reconciliations")
-      .select("tenant_id, statement_ending_date, status")
+      .select("tenant_id, statement_ending_date, status, locked_at")
       .eq("id", reconciliation_id)
       .single();
     if (reconErr) throw reconErr;
-    if (recon.status === "reconciled") {
-      return new Response(JSON.stringify({ error: "Reconciliation is already completed" }), {
-        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
+    // Checked before anything is posted: the child-row triggers would refuse the
+    // reconciliation_transactions / bank_feed_transactions writes on a completed or
+    // discarded reconciliation, but only after a rule JE had already been created.
+    if (recon.status !== "in_progress" || recon.locked_at) {
+      return new Response(JSON.stringify({ error: `Reconciliation is ${recon.locked_at ? "completed" : recon.status}` }), {
+        status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const { data: canWrite, error: cwErr } = await supabase.rpc("can_write_banking");
+    if (cwErr) throw cwErr;
+    if (!canWrite) {
+      return new Response(JSON.stringify({ error: "You do not have permission to change bank reconciliations" }), {
+        status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 

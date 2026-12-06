@@ -61,6 +61,9 @@ opening balances. Every other module posts into the tables owned here.
 - TB imbalance on the big production tenant = prior-period P&L never closed to RE (account 4020 likely
   mis-typed Income). This is a data issue, not a report bug.
 - Search inputs debounce 300ms. Exports walk the RPC in 5000-row chunks (`fetchAccountLedgerAll`).
+- Voiding, editing or deleting an entry with a line cleared in a completed bank reconciliation raises
+  `RECON_ENTRY_RECONCILED` (triggers `trg_guard_reconciled_journal_entry` / `trg_guard_reconciled_journal_line`,
+  see 00-platform and 05-banking). Show the error; don't swallow `update` errors on void paths.
 
 ## Open issues (2026-12)
 - `validate-journal-entry` redeploy needed for subledger tags on create path. No role check.
