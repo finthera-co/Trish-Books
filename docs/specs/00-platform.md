@@ -29,7 +29,7 @@
 - Never add a self-UPDATE policy on `users` (it would let users rewrite their own role/tenant). Use `update_my_profile` RPC.
 - Sensitive uploads go to a private bucket under `<tenant_id>/…`, read via `useSignedUrl`.
   Never `getPublicUrl`. Only `invoice-assets` (logos) is public.
-- CSP in `vercel.json` hardcodes the Supabase origin, so update it when adding external origins.
+- CSP is defined twice and the two must match: `vercel.json` (Vercel) and `public/_headers` (Cloudflare Worker, see `wrangler.jsonc`). Both hardcode the Supabase origin, so update both when adding external origins. The `SITE_URL` edge-fn secret must equal the live frontend origin, or `review-signup-request` rejects approvals.
 
 ## RPC conventions
 - Author FKs (`created_by`, `approved_by`, `voided_by`) → `SELECT id INTO v_user FROM users WHERE auth_user_id = auth.uid()`.
