@@ -85,10 +85,14 @@ so it failed every real finalize.
 - Within one engine match run a ledger line is claimed at most once (`used` set), so two bank rows can't clear the same line.
 
 **Open issues (2026-12-06)**
-- **Deploy pending:** migration `20261206140000_reconciliation_blocking_fixes.sql` written but NOT applied (apply was
-  declined 2026-12-06); `reconcile-engine` + `match-transactions` NOT redeployed. The new client hook calls
-  `start_bank_reconciliation`, so starting a reconciliation fails until the migration is applied, and the redeployed
-  fns need the dropped `state` column gone. Apply the migration, deploy both fns, run the e2e test, then delete this bullet.
+- Migration `20261206140000_reconciliation_blocking_fixes.sql` **applied 2026-12-06** (via the SQL editor, so it is
+  not in `supabase_migrations` history). `bank_reconciliation_e2e.sql` passed against the live schema (rolled back).
+  `start_bank_reconciliation` on the largest bank account (32,916 lines) ran in 3.2 s as `authenticated` (8 s limit);
+  re-measure if accounts grow much past ~60k lines.
+- **Deploy pending (2026-12-06):** `reconcile-engine` + `match-transactions` NOT yet redeployed. The local Supabase CLI
+  login has no access to this project (403). Until deployed, the live engine still reads/writes the dropped `state`
+  column, so Engine Match / Engine finalize error. AI Match and the manual flow are unaffected. Deploy both, then
+  delete this bullet.
 - Completion gating is client-side only (difference, closed period, orphan feed rows); client finalize does not set `locked_at`.
 - Complete / undo / adjustment are multi-step client writes, not atomic (adjustment posts its JE before recording itself).
 - Any past reconciliation can be undone, breaking the beginning-balance chain; undo doesn't reset feed statuses and
