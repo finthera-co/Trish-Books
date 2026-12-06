@@ -89,11 +89,8 @@ so it failed every real finalize.
   not in `supabase_migrations` history). `bank_reconciliation_e2e.sql` passed against the live schema (rolled back).
   `start_bank_reconciliation` on the largest bank account (32,916 lines) ran in 3.2 s as `authenticated` (8 s limit);
   re-measure if accounts grow much past ~60k lines.
-- **Deploy pending (2026-12-06):** `reconcile-engine` + `match-transactions` NOT yet redeployed. The local Supabase CLI
-  login has no access to this project (403). Until deployed, the live code still uses the dropped `state` column:
-  Engine Match finds nothing to match, Engine finalize still 422s, and the old `ruleActions` (in both fns) posts a
-  rule JE but its feed-row update fails silently, leaving the row `unmatched`. Manual matching is unaffected.
-  Deploy both, then delete this bullet.
+- `reconcile-engine` and `match-transactions` **deployed 2026-12-06** (both v4, `verify_jwt` on, include the updated
+  `_shared/ruleActions.ts`). Not yet exercised end-to-end through the UI with a real statement.
 - Completion gating is client-side only (difference, closed period, orphan feed rows); client finalize does not set `locked_at`.
 - Complete / undo / adjustment are multi-step client writes, not atomic (adjustment posts its JE before recording itself).
 - Any past reconciliation can be undone, breaking the beginning-balance chain; undo doesn't reset feed statuses and
