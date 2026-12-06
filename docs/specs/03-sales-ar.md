@@ -80,6 +80,6 @@ Recurring-invoice cron dead. Manual JE customer tags not in SOA/recon.
 - Reversal model: post-invoice **v7**, post-credit-note **v7**, post-payment-received **v5** deployed 2026-12-06.
   Live API test (scratch tenant, purged): post → unpost → edit → re-post (AR = new total) → receipt → reconcile →
   void reconciled receipt (bank nets 0, line stays cleared) → void invoice (AR and Sales 0). All passed.
-- `post-invoice` / `post-credit-note` deployed as v6 and `post-payment-received` as v4 on 2026-12-06. v4 also shipped
+- (Superseded by v7/v7/v5 above) `post-invoice` / `post-credit-note` were deployed as v6 and `post-payment-received` as v4 earlier on 2026-12-06. v4 also shipped
   the previously undeployed `assertTenantAccounts` body-account check. The deployed post-invoice matched HEAD
   beforehand, so the old "approval chain redeploy pending (2026-08)" note is resolved.
