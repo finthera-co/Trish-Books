@@ -138,7 +138,7 @@ export default function Notifications() {
   };
 
   return (
-    <div className="mx-auto max-w-4xl pb-12">
+    <div className="max-w-4xl pb-12">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4 pb-6">
         <div>
@@ -205,9 +205,9 @@ export default function Notifications() {
       </div>
 
       {/* Feed */}
-      <div className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="space-y-6">
         {isLoading ? (
-          <div className="divide-y divide-border">
+          <div className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card shadow-sm">
             {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="flex gap-4 px-5 py-4">
                 <Skeleton className="h-9 w-9 shrink-0 rounded-md" />
@@ -219,7 +219,7 @@ export default function Notifications() {
             ))}
           </div>
         ) : visible.length === 0 ? (
-          <div className="px-6 py-20 text-center">
+          <div className="rounded-lg border border-dashed border-border bg-card px-6 py-20 text-center">
             <Inbox className="mx-auto mb-3 h-8 w-8 text-muted-foreground/40" />
             <p className="text-sm font-medium text-foreground">
               {search ? "No matches" : filter === "unread" ? "No unread notifications" : "Nothing here yet"}
@@ -229,21 +229,21 @@ export default function Notifications() {
             </p>
           </div>
         ) : (
-          groups.map((g, gi) => (
-            <section key={g.label} className={cn(gi > 0 && "border-t border-border")}>
-              <h2 className="bg-muted/40 px-5 py-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          groups.map((g) => (
+            <section key={g.label}>
+              <h2 className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 {g.label}
               </h2>
-              <ul className="divide-y divide-border">
+              <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-card shadow-sm">
                 {g.items.map((n) => {
                   const meta = metaFor(n.type);
                   const Icon = meta.icon;
                   return (
-                    <li key={n.id} className={cn("group relative flex items-start", !n.is_read && "bg-primary/[0.03]")}>
+                    <li key={n.id} className="group relative flex items-start">
                       <button
                         type="button"
                         onClick={() => open(n)}
-                        className="flex min-w-0 flex-1 items-start gap-4 px-5 py-4 text-left transition-colors hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
+                        className="flex min-w-0 flex-1 items-start gap-4 px-5 py-4 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
                       >
                         <span className={cn("mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md", meta.tint)}>
                           <Icon className="h-4 w-4" />
@@ -255,7 +255,7 @@ export default function Notifications() {
                               {n.title}
                             </span>
                           </span>
-                          <span className="mt-1 block text-sm leading-relaxed text-muted-foreground line-clamp-2">
+                          <span className="mt-1 block text-sm leading-relaxed text-foreground/75 line-clamp-2">
                             {n.message}
                           </span>
                           <span className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
