@@ -11,10 +11,6 @@ import {
   Receipt,
   RefreshCw,
   Box,
-  UserCheck,
-  Clock,
-  DollarSign,
-  AlertTriangle,
   BookOpen,
   Warehouse,
   Landmark,
@@ -73,7 +69,7 @@ export interface WorkflowBand {
 // ─────────────────────────────────────────────────────────────────────────
 
 // The map follows the accounting cycle in both directions. Top to bottom:
-// operational bands (purchases, sales, payroll) produce source documents,
+// operational bands (purchases, sales) produce source documents,
 // Banking settles and proves cash, Accounting turns everything into ledgers,
 // statements and a closed period. Left to right: every band shares one set of
 // stage columns (master data -> documents -> settlement -> books -> reports
@@ -133,22 +129,6 @@ export const WORKFLOW_BANDS: WorkflowBand[] = [
     ],
   },
   {
-    id: "employees",
-    label: "Employees",
-    accentVar: "var(--info)",
-    nodes: [
-      { id: "employees", label: "Employees", icon: UserCheck, path: "/payroll/employees", moduleId: "/payroll/employees", col: 1 },
-      { id: "enter-time", label: "Enter Time", icon: Clock, path: null, moduleId: "/payroll/enter-time", col: 2 },
-      { id: "run-payroll", label: "Run Payroll", icon: DollarSign, path: "/payroll/runs", moduleId: "/payroll/runs", col: 3 },
-      { id: "payroll-liabilities", label: "EPF / ETF / APIT", icon: AlertTriangle, path: "/payroll/liabilities", moduleId: "/payroll/liabilities", col: 4 },
-    ],
-    edges: [
-      { from: "employees", to: "enter-time", fromSide: "right", toSide: "left" },
-      { from: "enter-time", to: "run-payroll", fromSide: "right", toSide: "left" },
-      { from: "run-payroll", to: "payroll-liabilities", fromSide: "right", toSide: "left" },
-    ],
-  },
-  {
     // Cash: two chains. Bank -> petty cash float -> replenishment, and
     // cheque payment -> bank statement -> reconciliation.
     id: "banking",
@@ -204,7 +184,7 @@ export const WORKFLOW_BANDS: WorkflowBand[] = [
   },
 ];
 
-// The operational bands (purchases, sales, payroll) run in parallel — none
+// The operational bands (purchases, sales) run in parallel — none
 // feeds the next — so the only always-on cross-band line is the control
 // that gates the books: the bank must be reconciled before the trial
 // balance is relied on and the period closed.
@@ -213,17 +193,15 @@ export const CROSS_BAND_EDGES: WorkflowEdge[] = [
 ];
 
 // Secondary links, drawn only while hovering an endpoint so the default view
-// stays clean. Settlement: bill payments, customer receipts and statutory
-// remittances clear through the bank and are matched in the reconciliation.
+// stays clean. Settlement: bill payments and customer receipts
+// clear through the bank and are matched in the reconciliation.
 // Posting: each subledger posts to the general ledger, as does an imported
 // statement. Capital bills go to the asset register (IAS 16).
 export const REVEAL_EDGES: WorkflowEdge[] = [
   { from: "pay-bills", to: "reconcile", fromSide: "bottom", toSide: "top", weight: "reveal" },
   { from: "receive-payment", to: "reconcile", fromSide: "bottom", toSide: "top", weight: "reveal" },
-  { from: "payroll-liabilities", to: "reconcile", fromSide: "bottom", toSide: "top", weight: "reveal" },
   { from: "enter-bills", to: "asset-register", fromSide: "bottom", toSide: "top", weight: "reveal" },
   { from: "enter-bills", to: "general-ledger", fromSide: "bottom", toSide: "top", weight: "reveal" },
   { from: "create-invoice", to: "general-ledger", fromSide: "bottom", toSide: "top", weight: "reveal" },
-  { from: "run-payroll", to: "general-ledger", fromSide: "bottom", toSide: "top", weight: "reveal" },
   { from: "statement-import", to: "general-ledger", fromSide: "bottom", toSide: "top", weight: "reveal" },
 ];

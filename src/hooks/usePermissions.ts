@@ -12,7 +12,6 @@ export const PERMISSION_MODULES = [
   { key: "vendors", label: "Vendors", icon: "Truck" },
   { key: "accounts", label: "Chart of Accounts", icon: "BookOpen" },
   { key: "journals", label: "Journal Entries", icon: "FileText" },
-  { key: "payroll", label: "Payroll", icon: "DollarSign" },
   { key: "reports", label: "Reports", icon: "BarChart3" },
   { key: "banking", label: "Banking", icon: "Building2" },
   { key: "settings", label: "Settings", icon: "Settings" },

@@ -1,5 +1,6 @@
 import { Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
+import NoWorkspaceAccess from "@/components/NoWorkspaceAccess";
 import { useCompanyProfile } from "@/hooks/useCompanyProfile";
 import WorkflowCanvas from "@/components/dashboard/workflow/WorkflowCanvas";
 import { Loader2, ArrowRight, LayoutDashboard } from "lucide-react";
@@ -25,9 +26,9 @@ export default function Home() {
     return <Navigate to="/admin" replace />;
   }
 
-  // Self-service employees get their own portal
+  // Employee-role logins have no app access (the employee portal was removed)
   if (isEmployee) {
-    return <Navigate to="/me" replace />;
+    return <NoWorkspaceAccess />;
   }
 
   return <TenantHome />;

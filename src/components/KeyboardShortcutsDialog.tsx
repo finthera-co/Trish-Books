@@ -11,7 +11,6 @@ const GROUPS: { heading: string; shortcuts: { keys: string[]; description: strin
       { keys: ["G", "S"], description: "Go to Sales" },
       { keys: ["G", "B"], description: "Go to Banking" },
       { keys: ["G", "R"], description: "Go to Reports" },
-      { keys: ["G", "P"], description: "Go to Payroll" },
     ],
   },
   {

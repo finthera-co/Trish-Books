@@ -57,7 +57,7 @@ function DrillDown({ rows }: { rows: TaxTransactionRow[] }) {
               <Link className="underline" to={
                 r.source_type === "invoice" || (r.source_type === "reversal" && r.direction === "output")
                   ? `/sales/invoices` : r.source_type === "supplier_bill" ? `/accounting/bills`
-                  : r.source_type === "payroll_run" ? `/payroll/runs` : `/accounting/journals`
+                  : `/accounting/journals`
               }>
                 {r.source_type}{r.is_reversed ? " (reversed)" : ""}
               </Link>
@@ -446,68 +446,6 @@ function WhtTab() {
   );
 }
 
-/* ═══════════════════ APIT tab ═══════════════════ */
-
-function ApitTab() {
-  const { appUser } = useAuth();
-  const { data: txns, isLoading } = useTaxTransactions({ taxType: "APIT", direction: "wht_payable" });
-
-  const employeeIds = useMemo(
-    () => [...new Set((txns || []).map((t) => t.source_line_id).filter(Boolean))] as string[],
-    [txns]
-  );
-  const { data: employees } = useQuery({
-    queryKey: ["apit_employees", appUser?.tenant_id, employeeIds],
-    enabled: employeeIds.length > 0,
-    queryFn: async () => {
-      const { data } = await (supabase as any)
-        .from("employees").select("id, first_name, last_name").in("id", employeeIds);
-      return new Map(((data as any[]) || []).map((e) => [e.id, `${e.first_name} ${e.last_name}`]));
-    },
-  });
-
-  const total = (txns || []).reduce((s, r) => s + Number(r.tax_amount), 0);
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>APIT (PAYE) remittance summary</CardTitle>
-        <CardDescription>Per employee per month, from posted payroll runs.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {isLoading ? <div className="h-8 bg-muted animate-pulse rounded" /> :
-          (txns || []).length === 0 ? (
-          <p className="text-sm text-muted-foreground py-6 text-center">
-            No APIT yet — mark employees PAYE-applicable and post a payroll run.
-          </p>
-        ) : (
-          <table className="data-table w-full">
-            <thead><tr><th>Employee</th><th>Month</th><th className="text-right">Gross</th><th className="text-right">APIT</th><th>Journal</th></tr></thead>
-            <tbody>
-              {(txns || []).map((r) => (
-                <tr key={r.id}>
-                  <td>{(employees as any)?.get(r.source_line_id) ?? r.source_line_id}</td>
-                  <td>{r.transaction_date.slice(0, 7)}</td>
-                  <td className="text-right">{fmt(Number(r.base_amount))}</td>
-                  <td className="text-right">{fmt(Number(r.tax_amount))}</td>
-                  <td>{r.journal_entry_id ? <Link className="underline" to={`/accounting/journals/${r.journal_entry_id}`}>view</Link> : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="font-semibold border-t">
-                <td colSpan={3} className="py-2">Monthly total</td>
-                <td className="text-right font-mono">{fmt(total)}</td>
-                <td />
-              </tr>
-            </tfoot>
-          </table>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
 /* ═══════════════════ Liabilities tab ═══════════════════ */
 
 function RemittanceDialog({ liability, onClose }: { liability: any; onClose: () => void }) {
@@ -603,20 +541,18 @@ export default function TaxCenter() {
     <div className="space-y-4">
       <div>
         <h1 className="page-title">Tax Center</h1>
-        <p className="page-description">VAT, SSCL, WHT/AIT and APIT filings — all figures from the tax sub-ledger (LKR).</p>
+        <p className="page-description">VAT, SSCL and WHT/AIT filings — all figures from the tax sub-ledger (LKR).</p>
       </div>
       <Tabs defaultValue="vat">
         <TabsList>
           <TabsTrigger value="vat">VAT Return</TabsTrigger>
           <TabsTrigger value="sscl">SSCL</TabsTrigger>
           <TabsTrigger value="wht">WHT</TabsTrigger>
-          <TabsTrigger value="apit">APIT</TabsTrigger>
           <TabsTrigger value="liabilities">Liabilities</TabsTrigger>
         </TabsList>
         <TabsContent value="vat" className="mt-4"><VatReturnTab /></TabsContent>
         <TabsContent value="sscl" className="mt-4"><SsclTab /></TabsContent>
         <TabsContent value="wht" className="mt-4"><WhtTab /></TabsContent>
-        <TabsContent value="apit" className="mt-4"><ApitTab /></TabsContent>
         <TabsContent value="liabilities" className="mt-4"><LiabilitiesTab /></TabsContent>
       </Tabs>
     </div>

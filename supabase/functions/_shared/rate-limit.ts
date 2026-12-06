@@ -61,19 +61,16 @@ export const RATE_LIMITS: Record<string, RateLimitRule[]> = {
   "forecast-backtest":     [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "forecast-cashflow":     [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "forecast-validation":   [{ scope: "user", limit: 20, windowSeconds: 60 }],
-  "simulate-payroll":      [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "simulate-scenario":     [{ scope: "user", limit: 20, windowSeconds: 60 }],
 
   // User administration — privesc-adjacent surfaces, kept deliberately modest.
   "create-user":           [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "update-user":           [{ scope: "user", limit: 20, windowSeconds: 60 }],
-  "provision-employee":    [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "seed-chart-of-accounts":[{ scope: "tenant", limit: 10, windowSeconds: 3600 }],
 
   // Tier 3 — write path (generous; guards runaway loops, not humans)
   "post-invoice":            [{ scope: "user", limit: 120, windowSeconds: 60 }],
   "post-asset-transaction":  [{ scope: "user", limit: 120, windowSeconds: 60 }],
-  "post-payroll-gl":         [{ scope: "user", limit: 60,  windowSeconds: 60 }],
   "post-credit-note":        [{ scope: "user", limit: 120, windowSeconds: 60 }],
   "post-payment-received":   [{ scope: "user", limit: 120, windowSeconds: 60 }],
   "ar-write-off":            [{ scope: "user", limit: 120, windowSeconds: 60 }],

@@ -394,8 +394,8 @@ const LEDGER_MAP = [
     code: "5000",
     klass: "Expenses",
     heading: "Every cost, coded",
-    body: "Expense claims, payroll runs and attendance feed the same chart of accounts, mapped once through posting profiles.",
-    items: ["Expense claims", "Payroll", "Attendance", "Posting profiles"],
+    body: "Expense claims, supplier bills and petty cash vouchers feed the same chart of accounts, mapped once through posting profiles.",
+    items: ["Expense claims", "Supplier bills", "Petty cash", "Posting profiles"],
   },
 ];
 
@@ -423,8 +423,8 @@ const REPORTS = [
 const LOCAL = [
   ["LKR first", "Amounts, statements and documents are kept in rupees, with foreign exchange handled where it applies."],
   ["VAT and WHT", "VAT on tax invoices, withholding tax on customer payments — both posted to their own control accounts."],
-  ["Payroll statutories", "EPF and ETF, plus gratuity, staff loans and advances, all mapped to the chart of accounts."],
-  ["Attendance and OT", "Attendance registers, biometric linking and overtime feed the payroll run that posts the entry."],
+  ["SSCL", "SSCL is applied to the value of supply and VAT is compounded on the SSCL-inclusive total, the way the IRD requires."],
+  ["Statutory tax invoice", "Tax invoices print in the format of Gazette Extraordinary No. 2481/22."],
 ];
 
 /* ── Pricing model ──────────────────────────────────────────────────
@@ -603,31 +603,11 @@ export const PACK_GROUPS = [
   },
 ];
 
-/* Payroll scales by headcount; add-ons layer on top. */
-export const PAYROLL_CORE = [
-  ["Up to 5 employees", "1,500"],
-  ["Up to 15", "3,400"],
-  ["Up to 30", "5,900"],
-  ["Up to 60", "9,900"],
-  ["Up to 100", "14,900"],
-  ["100+", "150 / employee"],
-];
-export const PAYROLL_ADDONS = [
-  ["Attendance & Biometric Import — ZKTeco AttLog", "1,400"],
-  ["Leave Management & No-Pay Proration", "1,200"],
-  ["Loans & Salary Advances", "1,200"],
-  ["Gratuity & Leave Encashment", "1,200"],
-  ["SLIPS/CEFTS Bulk Payment Export", "1,500"],
-  ["Employee Self-Service Portal", "60 / employee"],
-];
-
 /* Discounted bundles — list is the à-la-carte sum, price is the bundle. */
 export const BUNDLES = [
   ["Finance Essentials", "Receivables, Payables, Bank Rec, Petty Cash", 6100, 4900],
   ["Compliance", "Period Close, Audit, IFRS Pack, Tax Engine, Approvals", 8300, 5900],
-  ["Payroll Suite", "All five payroll add-ons", 6500, 4400],
   ["Complete Finance", "All 30 accounting packs", 56600, 24900],
-  ["Everything", "Complete Finance + Payroll Suite", 63100, 27900],
 ];
 
 /* Pre-configured base + packs by industry. */
@@ -659,7 +639,7 @@ const SERVICES = [
 const CONTROLS = [
   ["Audit trail", "Every posting, edit and approval is recorded against a user and a timestamp."],
   ["Period locks", "Closed periods reject new entries until an admin reopens them."],
-  ["Role-based access", "Company admins, accountants and employees each see only their own ledger."],
+  ["Role-based access", "Company admins and accountants each see only the parts their role allows."],
   ["Two-factor sign-in", "TOTP step-up on every session, enforced before the app loads."],
 ];
 
@@ -676,15 +656,11 @@ const FAQS: [string, string][] = [
   ],
   [
     "Is this real double-entry, or a cashbook with reports on top?",
-    "Real double-entry. Every approved invoice, payment, payroll run and asset transaction writes a balanced journal entry, and nothing reaches the general ledger any other way — which is why the trial balance ties rather than being reconciled into agreement.",
+    "Real double-entry. Every approved invoice, payment, bill and asset transaction writes a balanced journal entry, and nothing reaches the general ledger any other way — which is why the trial balance ties rather than being reconciled into agreement.",
   ],
   [
     "Does it handle VAT, SSCL and WHT correctly?",
     "Yes. SSCL is applied to the value of supply and VAT is then compounded on the SSCL-inclusive total, the way the IRD requires, and the tax invoice prints in the statutory format of Gazette Extraordinary No. 2481/22. Withholding tax on customer payments posts to its own control account.",
-  ],
-  [
-    "What about payroll — EPF, ETF and gratuity?",
-    "Payroll statutories are in the chart of accounts from day one. EPF and ETF, gratuity, staff loans and advances each map to their own accounts, and the payroll run posts the resulting journal entry rather than exporting a spreadsheet for someone to key in.",
   ],
   [
     "Can I bring my existing data across?",
@@ -696,7 +672,7 @@ const FAQS: [string, string][] = [
   ],
   [
     "Who can see my books?",
-    "Only the people you invite, and only the parts their role allows — company admins, accountants and employees each see a different slice. Sessions are protected by TOTP two-factor sign-in, and every posting and approval is attributed to a named user in the audit trail.",
+    "Only the people you invite, and only the parts their role allows — company admins and accountants each see a different slice. Sessions are protected by TOTP two-factor sign-in, and every posting and approval is attributed to a named user in the audit trail.",
   ],
   [
     "What happens if I cancel?",
@@ -1802,7 +1778,7 @@ export default function Landing() {
             </h1>
             <p className="lp-lede lp-fade" style={{ animationDelay: "240ms" }}>
               Stop stitching your accounts together from spreadsheets. Invoices, bank
-              feeds, payroll and period close all post to one ledger that always
+              feeds, bills and period close all post to one ledger that always
               balances — so month-end takes an afternoon, not a fortnight.
             </p>
             <div className="lp-fade lp-cta-row" style={{ animationDelay: "340ms" }}>
@@ -1987,7 +1963,7 @@ export default function Landing() {
             <p className="lp-eyebrow">Sri Lanka</p>
             <SplitHeading text="Built for Sri Lankan compliance, not adapted to it" accent="not adapted to it" />
             <p className="lp-body lp-section-lede">
-              VAT, SSCL, WHT, EPF, ETF and gratuity are in the ledger from day one — not
+              VAT, SSCL and WHT are in the ledger from day one — not
               a plugin you configure, and not a workaround your accountant maintains.
             </p>
           </header>
@@ -2067,7 +2043,7 @@ export default function Landing() {
             <SplitHeading text="Pay for the ledger, not for seats you don’t fill" accent="you don’t fill" />
             <p className="lp-body lp-section-lede">
               Every tier — including the free one — ships the complete double-entry
-              ledger. Add module packs, payroll and bundles only when you need them, all
+              ledger. Add module packs and bundles only when you need them, all
               priced in rupees with no setup fee and no annual lock-in.
             </p>
           </header>
@@ -2207,35 +2183,6 @@ export default function Landing() {
                     </ul>
                   </div>
                 ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Payroll */}
-          <div className="lp-sub">
-            <h3 className="lp-h3 lp-sub-title">Payroll &amp; people</h3>
-            <div className="lp-packs lp-packs-two">
-              <div className="lp-pack-group">
-                <h4 className="lp-pack-head">Payroll Core — EPF/ETF/APIT, payslips, statutory returns</h4>
-                <ul className="lp-pricelist">
-                  {PAYROLL_CORE.map(([label, price]) => (
-                    <li key={label}>
-                      <span className="lp-pl-label">{label}</span>
-                      <span className="lp-pl-price">{price}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <div className="lp-pack-group">
-                <h4 className="lp-pack-head">Payroll add-ons</h4>
-                <ul className="lp-pricelist">
-                  {PAYROLL_ADDONS.map(([label, price]) => (
-                    <li key={label}>
-                      <span className="lp-pl-label">{label}</span>
-                      <span className="lp-pl-price">{price}</span>
-                    </li>
-                  ))}
-                </ul>
               </div>
             </div>
           </div>

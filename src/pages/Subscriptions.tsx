@@ -15,7 +15,6 @@ const ALL_MODULES = [
   { key: "invoicing", label: "Invoicing & Products" },
   { key: "expenses", label: "Expenses & Petty Cash" },
   { key: "budgeting", label: "Budgeting" },
-  { key: "payroll", label: "Payroll" },
   { key: "audit", label: "Audit Logs" },
 ];
 

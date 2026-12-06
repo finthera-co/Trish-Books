@@ -10,7 +10,6 @@ const GO_TARGETS: Record<string, { path: string; moduleId: string | null }> = {
   s: { path: MODULE_CONFIGS.sales.basePath, moduleId: "sales" },
   b: { path: MODULE_CONFIGS.banking.basePath, moduleId: "banking" },
   r: { path: MODULE_CONFIGS.reports.basePath, moduleId: "reports" },
-  p: { path: MODULE_CONFIGS.payroll.basePath, moduleId: "payroll" },
 };
 
 const GO_KEY_TIMEOUT = 500;

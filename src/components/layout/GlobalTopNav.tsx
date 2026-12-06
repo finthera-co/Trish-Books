@@ -69,8 +69,6 @@ export default function GlobalTopNav() {
               <DropdownMenuItem onClick={() => navigate("/accounting/credit-notes")}>Credit note</DropdownMenuItem>
               <DropdownMenuItem onClick={() => navigate("/sales/customers")}>Customer</DropdownMenuItem>
               <DropdownMenuItem onClick={() => navigate("/accounting/vendors")}>Vendor</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => navigate("/payroll/runs")}>Payroll run</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         )}

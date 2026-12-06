@@ -4,7 +4,7 @@ import {
   Wallet, ShieldCheck, Activity, ArrowUpRight, ArrowDownRight,
   Layers, Gauge, Coins, Target, Clock, Zap,
   Settings2, X, Pin, PinOff, Check, CheckCircle2, AlertTriangle,
-  Users, Repeat, Banknote, Scale, PieChart, Receipt, Fuel,
+  Repeat, Banknote, Scale, PieChart, Receipt, Fuel,
 } from "lucide-react";
 import { formatCurrencyShort } from "@/lib/currency";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -77,7 +77,6 @@ function buildAllKPIs(m: DashboardMetrics): KPIItem[] {
     { key: "net_profit", label: "Net Profit", value: fmt(m.netProfit), formula: "Revenue \u2212 COGS \u2212 Expenses", icon: DollarSign, status: bySign(m.netProfit), benchmark: "positive", category: "Profitability", color: C["Profitability"] },
     { key: "net_profit_margin", label: "Net Profit Margin", value: pct(m.netProfitMargin), formula: "(Net Profit \u00f7 Revenue) \u00d7 100", icon: Percent, status: bySign(m.netProfitMargin), benchmark: "positive", category: "Profitability", color: C["Profitability"] },
     { key: "revenue_growth", label: "Revenue Growth", value: signedPct(m.revenueGrowth), formula: "vs previous period of equal length", icon: TrendingUp, status: bySign(m.revenueGrowth), benchmark: "vs. prior period", category: "Profitability", color: C["Profitability"] },
-    { key: "profit_per_employee", label: "Profit / Employee", value: fmt(m.profitPerEmployee), formula: "Net Profit \u00f7 active headcount", icon: Users, status: bySign(m.profitPerEmployee), benchmark: "positive", category: "Profitability", color: C["Profitability"] },
     { key: "current_ratio", label: "Current Ratio", value: ratio(m.currentRatio), formula: "Current Assets \u00f7 Current Liabilities", icon: Gauge, status: byTarget(m.currentRatio >= 1), benchmark: "\u2265 1.00", category: "Liquidity", color: C["Liquidity"] },
     { key: "quick_ratio", label: "Quick Ratio", value: ratio(m.quickRatio), formula: "(Current Assets \u2212 Inventory) \u00f7 Current Liabilities", icon: Zap, status: byTarget(m.quickRatio >= 1), benchmark: "\u2265 1.00", category: "Liquidity", color: C["Liquidity"] },
     { key: "cash_ratio", label: "Cash Ratio", value: ratio(m.cashRatio), formula: "Cash \u00f7 Current Liabilities", icon: Coins, status: byTarget(m.cashRatio >= 0.5), benchmark: "\u2265 0.50", category: "Liquidity", color: C["Liquidity"] },
@@ -103,7 +102,7 @@ function buildAllKPIs(m: DashboardMetrics): KPIItem[] {
 }
 
 const ALL_KPI_KEYS = [
-  "total_revenue", "gross_profit", "gross_margin", "operating_profit", "operating_margin", "net_profit", "net_profit_margin", "revenue_growth", "profit_per_employee",
+  "total_revenue", "gross_profit", "gross_margin", "operating_profit", "operating_margin", "net_profit", "net_profit_margin", "revenue_growth",
   "current_ratio", "quick_ratio", "cash_ratio", "working_capital", "net_cash",
   "roa", "roe",
   "asset_turnover", "ar_turnover", "collection_period", "ap_turnover", "payable_period",

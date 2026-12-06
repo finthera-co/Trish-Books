@@ -35,7 +35,7 @@ import { formatDate } from "@/lib/format";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type TransactionType = "journal_entry" | "payment_voucher" | "expense" | "invoice" | "payroll" | "opening";
+type TransactionType = "journal_entry" | "payment_voucher" | "expense" | "invoice" | "opening";
 
 interface RegisterRow {
   id: string;
@@ -147,20 +147,6 @@ export default function Ledger() {
       if (error) throw error;
       const map = new Map<string, { id: string; ref: string }>();
       data?.forEach(v => { if (v.journal_entry_id) map.set(v.journal_entry_id, { id: v.id, ref: v.voucher_number }); });
-      return map;
-    },
-  });
-
-  const { data: payrollLookup } = useQuery({
-    queryKey: ["payroll_je_lookup"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("payroll_runs")
-        .select("id, journal_entry_id, run_number")
-        .not("journal_entry_id", "is", null);
-      if (error) throw error;
-      const map = new Map<string, { id: string; ref: string }>();
-      data?.forEach(r => { if (r.journal_entry_id) map.set(r.journal_entry_id, { id: r.id, ref: r.run_number }); });
       return map;
     },
   });
@@ -320,13 +306,9 @@ export default function Ledger() {
     if (voucherLookup?.has(entryId)) {
       return { transaction_id: voucherLookup.get(entryId)!.id, transaction_type: "payment_voucher" };
     }
-    // Check if this journal entry was created by a payroll run
-    if (payrollLookup?.has(entryId)) {
-      return { transaction_id: payrollLookup.get(entryId)!.id, transaction_type: "payroll" };
-    }
     // Default: the journal entry itself is the source
     return { transaction_id: entryId, transaction_type: "journal_entry" };
-  }, [voucherLookup, payrollLookup]);
+  }, [voucherLookup]);
 
   // Reshape one page of account_ledger_page rows into RegisterRows. Date,
   // status, account, search, type filtering and ordering all happened
@@ -573,9 +555,6 @@ export default function Ledger() {
     switch (row.transaction_type) {
       case "payment_voucher":
         navigate(`/checks/${row.transaction_id}`);
-        break;
-      case "payroll":
-        navigate(`/payroll/runs?highlight=${row.transaction_id}`);
         break;
       case "expense":
         navigate(`/expenses/tracker?highlight=${row.transaction_id}`);

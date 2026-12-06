@@ -250,7 +250,7 @@ export default function Login() {
               every day.
             </h2>
             <p className="mt-4 text-[15px] text-[#0F6E56]/80 max-w-sm leading-relaxed">
-              Invoicing, banking, payroll and reporting in one place, built for growing businesses.
+              Invoicing, banking, bills and reporting in one place, built for growing businesses.
             </p>
           </div>
 

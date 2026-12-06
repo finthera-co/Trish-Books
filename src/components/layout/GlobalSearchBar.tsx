@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { Search, X, FileText, Receipt, CreditCard, DollarSign, BookText, Landmark } from "lucide-react";
+import { Search, X, FileText, Receipt, CreditCard, BookText, Landmark } from "lucide-react";
 import { MODULE_CONFIGS, HOME_MODULES, SUPER_ADMIN_MODULES, STANDALONE_PAGES } from "@/config/modules";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -19,7 +19,6 @@ const QUICK_ACTIONS: { label: string; path: string; icon: React.ElementType }[] 
   { label: "Record expense", path: "/expenses/tracker", icon: Receipt },
   { label: "New journal entry", path: "/accounting/journals", icon: BookText },
   { label: "Reconcile bank", path: "/banking/reconciliation", icon: Landmark },
-  { label: "Run payroll", path: "/payroll/runs", icon: DollarSign },
   { label: "Pay bills", path: "/accounting/pay-bills", icon: CreditCard },
 ];
 

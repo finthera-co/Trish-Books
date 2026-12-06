@@ -66,9 +66,7 @@ export interface DashboardMetrics {
   prevExpenses: number;
   revenueGrowth: number;
   expenseGrowth: number;
-  // Workforce / runway
-  headcount: number;
-  profitPerEmployee: number;
+  // Runway
   avgMonthlyBurn: number;
   cashRunwayMonths: number;
   // Budget
@@ -171,15 +169,6 @@ function useDashboardData(period: PeriodFilter) {
     },
   });
 
-  const employeesQuery = useQuery({
-    queryKey: ["dashboard_employees_count"],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("employees").select("id, status");
-      if (error) throw error;
-      return data;
-    },
-  });
-
   // Opening balances: cumulative posted movement strictly BEFORE the period start.
   // Used to derive average balance-sheet balances for audit-grade turnover ratios.
   const openingJournalsQuery = useQuery({
@@ -200,7 +189,7 @@ function useDashboardData(period: PeriodFilter) {
   // silently biases the whole dashboard toward zero. Surface it instead.
   const queries = [
     journalQuery, accountsQuery, invoicesQuery, expensesQuery,
-    budgetsQuery, prevJournalsQuery, employeesQuery, openingJournalsQuery,
+    budgetsQuery, prevJournalsQuery, openingJournalsQuery,
   ];
   const failed = queries.find((q) => q.isError);
 
@@ -212,7 +201,6 @@ function useDashboardData(period: PeriodFilter) {
     invoices: invoicesQuery.data || [],
     expenses: expensesQuery.data || [],
     budgets: budgetsQuery.data || [],
-    employees: employeesQuery.data || [],
     isLoading: journalQuery.isLoading || accountsQuery.isLoading || invoicesQuery.isLoading,
     isError: !!failed,
     error: (failed?.error as Error) ?? null,
@@ -222,7 +210,7 @@ function useDashboardData(period: PeriodFilter) {
 }
 
 export function useDashboardMetrics(period: PeriodFilter) {
-  const { journals, prevJournals, openingJournals, accounts, invoices, expenses, budgets, employees, isLoading, isError, error, isFetching, refetch } = useDashboardData(period);
+  const { journals, prevJournals, openingJournals, accounts, invoices, expenses, budgets, isLoading, isError, error, isFetching, refetch } = useDashboardData(period);
 
   const metrics = useMemo<DashboardMetrics>(() => {
     // Build account lookup maps
@@ -453,9 +441,7 @@ export function useDashboardMetrics(period: PeriodFilter) {
     const revenueGrowth = safe(totalRevenue - prevRevenue, Math.abs(prevRevenue)) * 100;
     const expenseGrowth = safe((totalCOGS + totalExpenses) - prevExpenses, Math.abs(prevExpenses)) * 100;
 
-    // Workforce + cash runway
-    const headcount = employees.filter((e: any) => (e.status || "active") === "active").length;
-    const profitPerEmployee = headcount > 0 ? netProfit / headcount : 0;
+    // Cash runway
     const burnMonths = monthlyData.filter(m => m.inflow || m.outflow);
     const avgMonthlyBurn = burnMonths.length
       ? burnMonths.reduce((s, m) => s + (m.outflow - m.inflow), 0) / burnMonths.length
@@ -546,14 +532,12 @@ export function useDashboardMetrics(period: PeriodFilter) {
       prevExpenses,
       revenueGrowth,
       expenseGrowth,
-      headcount,
-      profitPerEmployee,
       avgMonthlyBurn,
       cashRunwayMonths,
       budgetVariance,
       budgetVariancePct,
     };
-  }, [journals, prevJournals, openingJournals, accounts, invoices, expenses, budgets, employees, period]);
+  }, [journals, prevJournals, openingJournals, accounts, invoices, expenses, budgets, period]);
 
   return { metrics, isLoading, isError, error, isFetching, refetch };
 }

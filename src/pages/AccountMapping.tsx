@@ -277,7 +277,6 @@ export default function AccountMapping() {
           <TabsTrigger value="core">Core</TabsTrigger>
           <TabsTrigger value="assets">Fixed Assets</TabsTrigger>
           <TabsTrigger value="equity">Equity &amp; FX</TabsTrigger>
-          <TabsTrigger value="payroll">Payroll</TabsTrigger>
           <TabsTrigger value="bankimport">Bank Import</TabsTrigger>
         </TabsList>
 
@@ -415,41 +414,6 @@ export default function AccountMapping() {
                 rows={[
                   { account: "Sales Revenue (all income)", dr: "50,000.00" },
                   { account: "Retained Earnings", cr: "50,000.00", indent: true },
-                ]}
-                previewOpen={previewOpen}
-                setPreviewOpen={setPreviewOpen}
-              />
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* ── Tab 4: Payroll ────────────────────────────────────────────── */}
-        <TabsContent value="payroll" className="mt-4">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base">Payroll</CardTitle>
-              <CardDescription>Global fallback accounts for payroll posting.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 mb-4">
-                Payroll GL Mapping (component-level) takes priority. These are global fallbacks only.
-              </p>
-              <FieldRow fieldKey="wages_expense_account_id" label="Salaries & Wages Expense" badge={<Dr />}
-                types={["Expense"]}
-                hint="Debited for gross payroll when no component-level mapping exists."
-                quickType="Expense" quickSubtype="Payroll Expenses" quickName="Wages & Salaries Expense"
-                {...sharedProps} />
-              <FieldRow fieldKey="payroll_clearing_account_id" label="Payroll Clearing" badge={<Cr />}
-                types={["Liability"]}
-                hint="Credited for net pay amounts pending bank transfer."
-                quickType="Liability" quickSubtype="Payroll Liability" quickName="Salaries Payable"
-                {...sharedProps} />
-              <SampleJournal
-                tabKey="payroll"
-                title="Sample journal entry — Payroll Post"
-                rows={[
-                  { account: "Salaries & Wages Expense", dr: "80,000.00" },
-                  { account: "Payroll Clearing", cr: "80,000.00", indent: true },
                 ]}
                 previewOpen={previewOpen}
                 setPreviewOpen={setPreviewOpen}
