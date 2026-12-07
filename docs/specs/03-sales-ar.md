@@ -64,7 +64,7 @@ Purpose: quote → invoice → approval → post → receive payment / credit no
 - Tamper guard on `approval_step`/`approvals_count`: scripts must `set_config('app.invoice_approving','1',true)`.
 - Serial/tax logic for manual invoices lives in `CreateInvoice.tsx`, so the agent can't create invoices yet.
 - Invoice HTML (`invoice-designer/renderInvoice.ts`) escapes data AND style values (`styleVal()`). Keep it that way.
-- Statutory VAT tax invoice: `TaxInvoiceDocument`, `taxInvoicePdf.ts`, `taxInvoiceData.ts`, `gazetteFormat.ts` (MM/DD/YYYY).
+- Statutory VAT tax invoice: `TaxInvoiceDocument`, `taxInvoicePdf.ts`, `taxInvoiceData.ts`, `gazetteFormat.ts` (MM/DD/YYYY). Gazette rules and open issues: 09-tax.md "Statutory VAT tax invoice".
 - Lib: `invoicePdf`, `invoiceDownload`, `invoiceShare`, `receiptPdf`, `quotePdf`, `statementPdf`, `lineDiscount`,
   `paymentTerms`, `paymentMethods`, `paidStamp`, `numberToWords`.
 
