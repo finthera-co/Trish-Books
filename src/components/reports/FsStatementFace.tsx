@@ -11,7 +11,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useFiscalPeriods } from "@/hooks/useFiscalPeriodBalances";
 import {
   useFsStatement, useFsCoverage, useFsStatementMeta, useFsStatementAccounts,
-  useSeedFsStatement, type FsStatementAccount,
+  useSeedFsStatement, useFsTieout, type FsStatementAccount, type FsCoverageIssue,
 } from "@/hooks/useFinancialStatements";
 import { ReportMasthead, formatReportDate, useReportCompany, fiscalYearCaption } from "@/components/reports/ReportMasthead";
 import { exportSociCsv, exportSociPdf } from "@/lib/fsStatementExport";
@@ -19,6 +19,27 @@ import { downloadSociWorkbook } from "@/lib/fsStatementWorkbook";
 import { fmtStatement, fmtEps, fmtMargin, rowClasses } from "@/lib/fsStatementModel";
 
 type ExportAction = "csv" | "xlsx" | "pdf" | "print";
+
+const fmtLkr = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Coverage errors that name one account each are grouped into one banner per
+ * issue code; a statement can have dozens (every unmapped balance-sheet
+ * account), and a banner per account would bury the statement. */
+const ACCOUNT_ISSUE_TEXT: Record<string, { headline: (n: number) => string; tail: string }> = {
+  UNMAPPED_ACCOUNT: {
+    headline: (n) => `${n} account${n !== 1 ? "s" : ""} with activity ${n !== 1 ? "are" : "is"} not mapped to any line`,
+    tail: "excluded from this statement.",
+  },
+  UNMAPPED_BS_ACCOUNT: {
+    headline: (n) => `${n} balance-sheet account${n !== 1 ? "s are" : " is"} missing from this statement`,
+    tail: "left off this statement.",
+  },
+  WRONG_ACCOUNT_TYPE: {
+    headline: (n) => `${n} account${n !== 1 ? "s sit" : " sits"} on a line meant for a different account type`,
+    tail: "shown on the wrong lines.",
+  },
+};
+const ACCOUNT_NAMES_SHOWN = 12;
 
 function defaultDateFrom(): string {
   const d = new Date();
@@ -82,6 +103,11 @@ export default function FsStatementFace({ statementCode, fallbackTitle, subtitle
   const { data: lines, isLoading, error } = useFsStatement(queryCode, effectiveDateFrom, effectiveDateTo, effectiveCmpFrom, effectiveCmpTo);
   const { data: coverage } = useFsCoverage(queryCode, effectiveDateFrom, effectiveDateTo);
   const { data: lineAccounts } = useFsStatementAccounts(queryCode, effectiveDateFrom, effectiveDateTo, effectiveCmpFrom, effectiveCmpTo);
+  const { data: tieout } = useFsTieout(queryCode ? effectiveDateFrom : "", effectiveDateTo);
+  const tieoutFails = useMemo(
+    () => (tieout ?? []).filter((t) => t.status === "fail" && t.statements.includes(statementCode)),
+    [tieout, statementCode]
+  );
 
   const accountsByLine = useMemo(() => {
     const map = new Map<string, FsStatementAccount[]>();
@@ -107,11 +133,33 @@ export default function FsStatementFace({ statementCode, fallbackTitle, subtitle
 
   const errors = useMemo(() => (coverage ?? []).filter((c) => c.severity === "error"), [coverage]);
   const warnings = useMemo(() => (coverage ?? []).filter((c) => c.severity === "warning"), [coverage]);
-  const unmapped = useMemo(() => errors.filter((c) => c.issue_code === "UNMAPPED_ACCOUNT"), [errors]);
-  const unmappedTotal = useMemo(() => unmapped.reduce((s, c) => s + Math.abs(c.amount ?? 0), 0), [unmapped]);
-  const otherErrors = useMemo(() => errors.filter((c) => c.issue_code !== "UNMAPPED_ACCOUNT"), [errors]);
+  const accountGroups = useMemo(() => {
+    const groups = new Map<string, FsCoverageIssue[]>();
+    for (const e of errors) {
+      if (!e.account_id || !ACCOUNT_ISSUE_TEXT[e.issue_code]) continue;
+      const arr = groups.get(e.issue_code) ?? [];
+      arr.push(e);
+      groups.set(e.issue_code, arr);
+    }
+    return [...groups.entries()].map(([code, items]) => ({
+      code,
+      items,
+      total: items.reduce((s, c) => s + Math.abs(c.amount ?? 0), 0),
+    }));
+  }, [errors]);
+  const otherErrors = useMemo(
+    () => errors.filter((c) => !(c.account_id && ACCOUNT_ISSUE_TEXT[c.issue_code])),
+    [errors]
+  );
+  // Tie-out failures block exports the same way coverage errors do.
+  const issueCount = errors.length + tieoutFails.length;
+  // One per red notice on screen (49 unmapped accounts are one notice).
+  const noticeCount = accountGroups.length + otherErrors.length + (tieoutFails.length > 0 ? 1 : 0);
 
-  const issueFingerprint = errors.map((e) => `${e.issue_code}:${e.account_id ?? ""}:${e.amount ?? ""}`).sort().join("|");
+  const issueFingerprint = [
+    ...errors.map((e) => `${e.issue_code}:${e.account_id ?? ""}:${e.amount ?? ""}`),
+    ...tieoutFails.map((t) => `${t.check_code}:${t.difference ?? ""}`),
+  ].sort().join("|");
   useEffect(() => setAcked(false), [issueFingerprint]);
 
   const onPeriodPresetChange = (val: string) => {
@@ -125,7 +173,7 @@ export default function FsStatementFace({ statementCode, fallbackTitle, subtitle
   };
 
   const runExport = (action: ExportAction) => {
-    if (errors.length > 0 && !acked) {
+    if (issueCount > 0 && !acked) {
       setPendingAction(action);
       return;
     }
@@ -134,7 +182,7 @@ export default function FsStatementFace({ statementCode, fallbackTitle, subtitle
 
   const execute = (action: ExportAction) => {
     if (!lines) return;
-    const ackNote = errors.length > 0 ? `Exported with ${errors.length} unresolved coverage error(s), acknowledged by ${appUser?.first_name ?? "user"} on ${formatDateTime(new Date())}` : undefined;
+    const ackNote = issueCount > 0 ? `Exported with ${issueCount} unresolved coverage error(s), acknowledged by ${appUser?.first_name ?? "user"} on ${formatDateTime(new Date())}` : undefined;
     const exportMeta = {
       tenantId: appUser?.tenant_id ?? "",
       userId: appUser?.id,
@@ -154,7 +202,10 @@ export default function FsStatementFace({ statementCode, fallbackTitle, subtitle
         registrationNumber: company?.registration_number,
       },
       preparedBy: [appUser?.first_name, appUser?.last_name].filter(Boolean).join(" "),
-      warnings: (coverage ?? []).map((c) => `[${c.severity.toUpperCase()}] ${c.issue_code}: ${c.detail}`),
+      warnings: [
+        ...(coverage ?? []).map((c) => `[${c.severity.toUpperCase()}] ${c.issue_code}: ${c.detail}`),
+        ...tieoutFails.map((t) => `[ERROR] ${t.check_code}: ${t.label} — not met, difference ${fmtLkr(t.difference ?? 0)}`),
+      ],
       ackNote,
       footerNotes: meta?.footer_notes ?? [],
     };
@@ -250,13 +301,32 @@ export default function FsStatementFace({ statementCode, fallbackTitle, subtitle
         </div>
       </div>
 
-      {unmapped.length > 0 && (
+      {tieoutFails.length > 0 && (
         <div className="print:hidden rounded-lg border border-red-200 bg-red-50 dark:bg-red-950/20 dark:border-red-800 px-4 py-3 text-sm text-red-900 dark:text-red-200 flex items-start gap-3">
           <XCircle className="w-4.5 h-4.5 flex-shrink-0 mt-0.5" />
           <div className="flex-1">
-            <strong>{unmapped.length} account{unmapped.length !== 1 ? "s" : ""} with activity are not mapped to any line</strong> — LKR{" "}
-            {unmappedTotal.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} excluded from this statement.
-            <div className="mt-1 text-xs opacity-80">{unmapped.map((u) => u.account_name).join(", ")}</div>
+            <strong>This statement does not agree with the other reports</strong>
+            <ul className="mt-1 space-y-0.5">
+              {tieoutFails.map((t) => (
+                <li key={t.check_code}>
+                  {t.label}: not met. {t.left_label} LKR {fmtLkr(t.left_value ?? 0)} vs {t.right_label} LKR{" "}
+                  {fmtLkr(t.right_value ?? 0)} (difference LKR {fmtLkr(Math.abs(t.difference ?? 0))}).
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+      {accountGroups.map((g) => (
+        <div key={g.code} className="print:hidden rounded-lg border border-red-200 bg-red-50 dark:bg-red-950/20 dark:border-red-800 px-4 py-3 text-sm text-red-900 dark:text-red-200 flex items-start gap-3">
+          <XCircle className="w-4.5 h-4.5 flex-shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <strong>{ACCOUNT_ISSUE_TEXT[g.code].headline(g.items.length)}</strong> — LKR {fmtLkr(g.total)}{" "}
+            {ACCOUNT_ISSUE_TEXT[g.code].tail}
+            <div className="mt-1 text-xs opacity-80">
+              {g.items.slice(0, ACCOUNT_NAMES_SHOWN).map((u) => [u.account_code, u.account_name].filter(Boolean).join(" ")).join(", ")}
+              {g.items.length > ACCOUNT_NAMES_SHOWN ? ` and ${g.items.length - ACCOUNT_NAMES_SHOWN} more` : ""}
+            </div>
           </div>
           <Button
             variant="outline"
@@ -264,10 +334,10 @@ export default function FsStatementFace({ statementCode, fallbackTitle, subtitle
             className="flex-shrink-0 border-red-300 text-red-900 hover:bg-red-100 dark:border-red-700 dark:text-red-200 dark:hover:bg-red-900/40"
             onClick={() => navigate(`/accounting/statement-mapping?statement=${statementCode}&from=${effectiveDateFrom}&to=${effectiveDateTo}`)}
           >
-            Map these accounts
+            {g.code === "WRONG_ACCOUNT_TYPE" ? "Fix the mapping" : "Map these accounts"}
           </Button>
         </div>
-      )}
+      ))}
       {otherErrors.map((e) => (
         <div key={`${e.issue_code}-${e.detail}`} className="print:hidden rounded-lg border border-red-200 bg-red-50 dark:bg-red-950/20 dark:border-red-800 px-4 py-3 text-sm text-red-900 dark:text-red-200 flex items-start gap-3">
           <XCircle className="w-4.5 h-4.5 flex-shrink-0 mt-0.5" />
@@ -296,8 +366,8 @@ export default function FsStatementFace({ statementCode, fallbackTitle, subtitle
               : null,
           ]}
           note={
-            errors.length > 0
-              ? `${errors.length} unresolved coverage issue${errors.length !== 1 ? "s" : ""} — see the notices above.`
+            noticeCount > 0
+              ? `${noticeCount} unresolved coverage issue${noticeCount !== 1 ? "s" : ""} — see the notices above.`
               : null
           }
         />
@@ -407,8 +477,8 @@ export default function FsStatementFace({ statementCode, fallbackTitle, subtitle
           <AlertDialogHeader>
             <AlertDialogTitle>Unresolved coverage issues</AlertDialogTitle>
             <AlertDialogDescription>
-              This statement has {errors.length} unresolved coverage error{errors.length !== 1 ? "s" : ""} (unmapped accounts, a tie-out
-              variance, or a formula cycle). Exporting or printing now will carry a note of this acknowledgement in the document footer.
+              This statement has {issueCount} unresolved coverage error{issueCount !== 1 ? "s" : ""} (unmapped or misplaced accounts,
+              a tie-out variance, disagreement with the other reports, or a formula cycle). Exporting or printing now will carry a note of this acknowledgement in the document footer.
               Are you sure you want to proceed?
             </AlertDialogDescription>
           </AlertDialogHeader>

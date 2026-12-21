@@ -40,7 +40,14 @@ export interface FsStatementAccount {
 }
 
 export interface FsCoverageIssue {
-  issue_code: "UNMAPPED_ACCOUNT" | "UNMAPPED_BS_ACCOUNT" | "CYCLE" | "MISSING_PARAM" | "TIE_OUT_VARIANCE";
+  issue_code:
+    | "UNMAPPED_ACCOUNT"
+    | "UNMAPPED_BS_ACCOUNT"
+    | "WRONG_ACCOUNT_TYPE"
+    | "CYCLE"
+    | "MISSING_PARAM"
+    | "TIE_OUT_VARIANCE"
+    | "BALANCE_VARIANCE";
   severity: "error" | "warning";
   account_id: string | null;
   account_code: string | null;
@@ -169,10 +176,59 @@ export function useFsCoverage(statementCode: string, dateFrom: string, dateTo: s
   });
 }
 
+/** One cross-statement check from rpc_fs_tieout. `statements` names the
+ * statements involved (SOCI / SFP / CF / SOCE), so each statement page can show
+ * only the checks that concern it. `skipped` = a statement isn't set up yet. */
+export interface FsTieoutCheck {
+  check_code: string;
+  statements: string[];
+  label: string;
+  left_label: string;
+  left_value: number | null;
+  right_label: string;
+  right_value: number | null;
+  difference: number | null;
+  status: "ok" | "fail" | "skipped";
+}
+
+/** Do the statements agree with each other and with the ledger? Each statement
+ * has its own account mapping, so they can drift apart; this is the alarm. */
+export function useFsTieout(dateFrom: string, dateTo: string) {
+  const { appUser } = useAuth();
+  return useQuery({
+    queryKey: ["fs_tieout", appUser?.tenant_id, dateFrom, dateTo],
+    enabled: Boolean(appUser?.tenant_id && dateFrom && dateTo),
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("rpc_fs_tieout" as any, {
+        p_date_from: dateFrom,
+        p_date_to: dateTo,
+      });
+      if (error) throw error;
+      return ((data ?? []) as any[]).map(
+        (r): FsTieoutCheck => ({
+          check_code: r.check_code,
+          statements: r.statements ?? [],
+          label: r.label,
+          left_label: r.left_label,
+          left_value: r.left_value == null ? null : toNum(r.left_value),
+          right_label: r.right_label,
+          right_value: r.right_value == null ? null : toNum(r.right_value),
+          difference: r.difference == null ? null : toNum(r.difference),
+          status: r.status,
+        })
+      );
+    },
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
+    retry: 1,
+  });
+}
+
 /** Invalidate figures and coverage together — stale coverage next to fresh figures is worse than no coverage. */
 function invalidateStatement(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: ["fs_statement"] });
   queryClient.invalidateQueries({ queryKey: ["fs_coverage"] });
+  queryClient.invalidateQueries({ queryKey: ["fs_tieout"] });
   queryClient.invalidateQueries({ queryKey: ["fs_mapping"] });
   // Prefix matching does not reach a differently-named key, and mapping one
   // account changes which OTHER accounts are rolled up under it.
