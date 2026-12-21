@@ -1,10 +1,11 @@
 {
-  "enabledPlugins": {
-    "frontend-design@claude-code-plugins": true
-  },
   "permissions": {
     "allow": [
-      "Bash(npx tsc *)"
+      "Bash(npx tsc *)",
+      "mcp__claude_ai_Supabase__apply_migration"
     ]
+  },
+  "enabledPlugins": {
+    "frontend-design@claude-code-plugins": true
   }
 }
