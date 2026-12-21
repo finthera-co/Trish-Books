@@ -50,6 +50,9 @@
 - Rate limits: `_shared/rate-limit.ts` (`RATE_LIMITS` map + `enforceRateLimit`). Declaring a rule does
   nothing until the fn calls `enforceRateLimit`. Service-role fns resolve `users.id` from the JWT to key
   the limiter. Never key on a body-supplied tenant_id. Machine paths (cron, `isSystem`) bypass.
+  **Pass `enforceRateLimit` a service-role client.** `consume_rate_limit` is not executable by `authenticated`,
+  and the helper fails open on an RPC error, so a fn that passes its caller-JWT client has no limit at all and
+  logs only a console error (`match-transactions` ran like that until v6, 2026-12-21).
 - Service-role fns bypass RLS, so they must verify every body-supplied id belongs to the caller's tenant.
 - CORS + exposed headers: `_shared/cors.ts`.
 
@@ -69,8 +72,8 @@
   `void_bill_payment`, `void_vendor_refund`, `void_tax_remittance`, `rpc_void_payroll_run`, `void_check`) set
   `reversed_by` instead of voiding. `void_bank_statement_batch`, `revalue_ar_fx`, the manual "Reverse" on Journal
   Entries and petty-cash reversal already worked this way.
-  The migration was applied with `supabase db query --file` (not `apply_migration`), so it is **not** in
-  `supabase_migrations` history. Data fix `20261206200000_reversal_model_data_fix` (restores 13 voided+reversed
+  The migration was applied with `supabase db query --file` (not `apply_migration`); it was recorded in
+  `supabase_migrations.schema_migrations` by hand on 2026-12-21 (with the data fix), after checking its objects are live. Data fix `20261206200000_reversal_model_data_fix` (restores 13 voided+reversed
   invoice originals in 3 tenants) was applied 2026-12-06 the same way (approved): 13 restored with an `audit_logs` row
   each ("Journal Restored (reversal model fix)"), 0 voided+reversed pairs left, Dr−Cr 0.00 in every tenant. Remaining
   AR GL ≠ subledger variances (Chawin 18,500, TRISH 68,598) are the separate invoice-void subledger bug (03-sales-ar).

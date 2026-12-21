@@ -135,21 +135,27 @@ so it failed every real finalize.
 - Don't write `bank_reconciliations` from the client or an edge fn's service-role client; add or extend an RPC.
 
 **Open issues (2026-12-06)**
-- Migrations `20261206140000_reconciliation_blocking_fixes.sql`, `20261206160000_reconciliation_integrity.sql` and
-  `20261206170000_reconciliation_child_guard_statement_level.sql` were applied via the SQL editor, so they are not in
-  `supabase_migrations` history. `bank_reconciliation_e2e.sql` passes against the live schema (rolled back).
+- (Fixed 2026-12-21) Migrations `20261206140000`, `…160000`, `…170000` (reconciliation), `…190000` and `…200000`
+  (reversal model) were applied outside `apply_migration`. After checking each one's objects are live, they were
+  recorded by hand in `supabase_migrations.schema_migrations` (version = file prefix, file text as `statements`). The
+  MCP-applied `journal_entry_reconciled_in` row was renumbered `20261206172758` → `20261206180000` to match its file.
+  `supabase migration list` now shows all six as local + remote. `bank_reconciliation_e2e.sql` passes live (rolled back).
 - `start_bank_reconciliation` on the largest bank account (32,916 lines), as `authenticated`: ~5 s cold cache,
   ~1.4 s warm (8 s limit); the statement-level child guard adds ~70 ms. Re-measure if accounts pass ~50k lines.
-- `reconcile-engine` and `match-transactions` deployed 2026-12-06 as **v5** (`verify_jwt` on) with the status/role
-  guards and finalize delegation.
+- `reconcile-engine` deployed 2026-12-06 as **v5** and `match-transactions` 2026-12-21 as **v6** (`verify_jwt` on),
+  with the status/role guards and finalize delegation.
 - (Superseded 2026-12-06) The AR edge fns first refused to void a reconciled receipt (v6/v4). Under the reversal
   model (00-platform) they never void the original, so a reconciled receipt or `void_check` cheque is reversed
   instead: the original stays posted and cleared, `reversed_by` is set (the guard only fires on status changes) and
   the reversal's bank line is outstanding on the next reconciliation. Verified live (v7/v7/v5) and in
   `supabase/tests/reversal_model_e2e.sql`.
 - `useGLVerification` still ignores its void error (verification tool, low risk).
-- `match-transactions` keys its rate limit on tenant only (`userId: null`) and takes `bank_account_id` from the body
-  rather than the reconciliation row. Its header comment calls it service role; it runs as the caller.
+- (Fixed 2026-12-21, v6) `match-transactions` took `bank_account_id` from the body, and rule JEs and AR receipts
+  post to it. It now reads it from the reconciliation row (RLS-scoped). A body value is optional and must match,
+  else 400. Its rate limit never ran: the caller-JWT client can't execute `consume_rate_limit` and the helper fails
+  open. The limiter now gets a service-role client and keys on the caller's `users.id` (10/min) and the
+  reconciliation's tenant (30/min). Verified live: a mismatched account gets 400, valid calls get 200 with
+  `RateLimit-Remaining` counting down, and both counters are written.
 - Not yet exercised end-to-end through the UI with a real statement.
 
 ## Cheques

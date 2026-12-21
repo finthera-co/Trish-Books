@@ -56,7 +56,8 @@ export const RATE_LIMITS: Record<string, RateLimitRule[]> = {
 
   // Tier 2 — compute heavy
   "reconcile-engine":      [{ scope: "tenant", limit: 30, windowSeconds: 60 }],
-  "match-transactions":    [{ scope: "tenant", limit: 30, windowSeconds: 60 }],
+  "match-transactions":    [{ scope: "user",   limit: 10, windowSeconds: 60 },
+                            { scope: "tenant", limit: 30, windowSeconds: 60 }],
   "import-bank-statement": [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "forecast-backtest":     [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "forecast-cashflow":     [{ scope: "user", limit: 20, windowSeconds: 60 }],
