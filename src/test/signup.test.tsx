@@ -3,14 +3,10 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import Signup from "@/pages/Signup";
 
+// /signup is an application form, not account creation: it inserts a row into
+// signup_requests and a Super Admin approves it later. No password, no auth call.
+
 // ── Mocks ──
-
-const mockNavigate = vi.fn();
-
-vi.mock("react-router-dom", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("react-router-dom")>();
-  return { ...actual, useNavigate: () => mockNavigate };
-});
 
 const mockToastError = vi.fn();
 const mockToastSuccess = vi.fn();
@@ -19,182 +15,172 @@ vi.mock("sonner", () => ({
   toast: { error: (msg: string) => mockToastError(msg), success: (msg: string) => mockToastSuccess(msg) },
 }));
 
-// Signup now provisions the tenant + user via a single server-side RPC
-// (signup_provision) instead of client-side inserts, so we only mock rpc().
+const mockInsert = vi.fn();
+const mockFrom = vi.fn((_table: string) => ({ insert: (row: unknown) => mockInsert(row) }));
 const mockSignUp = vi.fn();
-const mockRpc = vi.fn();
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
-    auth: { signUp: (...args: any[]) => mockSignUp(...args) },
-    rpc: (...args: any[]) => mockRpc(...args),
+    from: (table: string) => mockFrom(table),
+    auth: { signUp: (...args: unknown[]) => mockSignUp(...args) },
   },
-}));
-
-// AuthContext — Signup page only uses signUp from context (not used in the component directly)
-vi.mock("@/contexts/AuthContext", () => ({
-  useAuth: () => ({ signUp: vi.fn() }),
 }));
 
 // ── Helpers ──
 
-function renderSignup() {
+function renderSignup(path = "/signup") {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <Signup />
     </MemoryRouter>
   );
 }
 
+// Textbox order on the page: first name, last name, company, email, phone, message.
 function fillForm({
   firstName = "Jane",
   lastName = "Doe",
   company = "Acme Inc",
   email = "jane@acme.com",
-  password = "password123",
+  phone = "",
+  teamSize = "",
 } = {}) {
-  fireEvent.change(screen.getAllByRole("textbox")[0], { target: { value: firstName } });
-  fireEvent.change(screen.getAllByRole("textbox")[1], { target: { value: lastName } });
-  fireEvent.change(screen.getAllByRole("textbox")[2], { target: { value: company } });
-  fireEvent.change(screen.getAllByRole("textbox")[3], { target: { value: email } });
-  // password input is type="password", not a textbox role
-  fireEvent.change(screen.getByPlaceholderText("••••••••"), { target: { value: password } });
+  const boxes = screen.getAllByRole("textbox");
+  fireEvent.change(boxes[0], { target: { value: firstName } });
+  fireEvent.change(boxes[1], { target: { value: lastName } });
+  fireEvent.change(screen.getByPlaceholderText("Ceylon Robotics (Pvt) Ltd"), { target: { value: company } });
+  fireEvent.change(screen.getByPlaceholderText("you@company.lk"), { target: { value: email } });
+  if (phone) fireEvent.change(screen.getByPlaceholderText("+94 77 000 0000"), { target: { value: phone } });
+  if (teamSize) fireEvent.change(screen.getByRole("combobox"), { target: { value: teamSize } });
 }
+
+const submit = () => fireEvent.submit(screen.getByRole("button", { name: /request account/i }));
 
 // ── Tests ──
 
-describe("Signup page", () => {
+describe("Signup (request access) page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-
-    // Default happy-path supabase responses
-    mockSignUp.mockResolvedValue({ data: { user: { id: "user-123" } }, error: null });
-    mockRpc.mockResolvedValue({ data: "tenant-789", error: null });
+    mockInsert.mockResolvedValue({ error: null });
   });
 
   describe("Rendering", () => {
-    it("shows all required form fields", () => {
-      renderSignup();
-      expect(screen.getByText("First Name")).toBeInTheDocument();
-      expect(screen.getByText("Last Name")).toBeInTheDocument();
-      expect(screen.getByText("Company Name")).toBeInTheDocument();
-      expect(screen.getByText("Email")).toBeInTheDocument();
-      expect(screen.getByText("Password")).toBeInTheDocument();
+    it("shows the application fields and no password field", () => {
+      const { container } = renderSignup();
+      for (const label of ["First name", "Last name", "Company name", "Work email", "Phone", "Team size"]) {
+        expect(screen.getByText(label)).toBeInTheDocument();
+      }
+      expect(container.querySelector('input[type="password"]')).toBeNull();
     });
 
-    it("shows the create account button", () => {
+    it("shows the request account button", () => {
       renderSignup();
-      expect(screen.getByRole("button", { name: /create account/i })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /request account/i })).toHaveAttribute("type", "submit");
     });
 
     it("shows a link back to login", () => {
       renderSignup();
       expect(screen.getByRole("link", { name: /sign in/i })).toHaveAttribute("href", "/login");
     });
-  });
 
-  describe("Successful signup", () => {
-    it("calls supabase.auth.signUp with the entered credentials", async () => {
-      renderSignup();
-      fillForm({ email: "jane@acme.com", password: "password123" });
-      fireEvent.submit(screen.getByRole("button", { name: /create account/i }));
-
-      await waitFor(() => {
-        expect(mockSignUp).toHaveBeenCalledWith(
-          expect.objectContaining({ email: "jane@acme.com", password: "password123" })
-        );
-      });
-    });
-
-    it("shows a success toast and navigates to /login", async () => {
-      renderSignup();
-      fillForm();
-      fireEvent.submit(screen.getByRole("button", { name: /create account/i }));
-
-      await waitFor(() => {
-        expect(mockToastSuccess).toHaveBeenCalledWith(
-          "Account created! Please check your email to verify."
-        );
-        expect(mockNavigate).toHaveBeenCalledWith("/login");
-      });
+    it("prefills the note for the invoicing trial offer", () => {
+      renderSignup("/signup?offer=invoicing");
+      expect(screen.getByRole("heading", { name: /start your free trial/i })).toBeInTheDocument();
+      expect(screen.getAllByRole("textbox").at(-1)).toHaveValue(
+        "Free trial — Trish Books invoicing (LKR 1,500 / month)"
+      );
     });
   });
 
-  describe("Failed signup — auth error", () => {
-    it("shows an error toast when supabase.auth.signUp fails", async () => {
-      mockSignUp.mockResolvedValueOnce({
-        data: { user: null },
-        error: { message: "Email already registered" },
-      });
+  describe("Successful request", () => {
+    it("inserts a signup_requests row and creates no auth user", async () => {
       renderSignup();
-      fillForm({ email: "existing@acme.com" });
-      fireEvent.submit(screen.getByRole("button", { name: /create account/i }));
+      fillForm({ firstName: " Jane ", email: "Jane@Acme.com", phone: "+94 77 123 4567", teamSize: "2-5" });
+      submit();
 
-      await waitFor(() => {
-        expect(mockToastError).toHaveBeenCalledWith("Email already registered");
-        expect(mockNavigate).not.toHaveBeenCalled();
+      await waitFor(() => expect(mockInsert).toHaveBeenCalledTimes(1));
+      expect(mockFrom).toHaveBeenCalledWith("signup_requests");
+      expect(mockInsert).toHaveBeenCalledWith({
+        company_name: "Acme Inc",
+        first_name: "Jane",
+        last_name: "Doe",
+        email: "jane@acme.com",
+        phone: "+94 77 123 4567",
+        team_size: "2-5",
+        message: null,
+        country: "Sri Lanka",
       });
+      expect(mockSignUp).not.toHaveBeenCalled();
     });
 
-    it("shows an error toast when no user is returned from signUp", async () => {
-      mockSignUp.mockResolvedValueOnce({ data: { user: null }, error: null });
+    it("shows the confirmation screen with the applicant's email", async () => {
       renderSignup();
-      fillForm();
-      fireEvent.submit(screen.getByRole("button", { name: /create account/i }));
+      fillForm({ email: "jane@acme.com" });
+      submit();
 
-      await waitFor(() => {
-        expect(mockToastError).toHaveBeenCalledWith("Signup failed");
-      });
+      expect(await screen.findByRole("heading", { name: /request received/i })).toBeInTheDocument();
+      expect(screen.getByText("jane@acme.com")).toBeInTheDocument();
     });
   });
 
-  describe("Provisioning", () => {
-    it("calls signup_provision with the company and name, not client-side inserts", async () => {
+  describe("Validation", () => {
+    it("shows field errors and does not insert when required fields are blank", async () => {
       renderSignup();
-      fillForm({ firstName: "Jane", lastName: "Doe", company: "Acme Inc" });
-      fireEvent.submit(screen.getByRole("button", { name: /create account/i }));
+      fillForm({ firstName: "   ", company: "   " });
+      submit();
 
-      await waitFor(() => {
-        expect(mockRpc).toHaveBeenCalledWith(
-          "signup_provision",
-          expect.objectContaining({
-            p_company_name: "Acme Inc",
-            p_first_name: "Jane",
-            p_last_name: "Doe",
-          })
-        );
-      });
+      expect(await screen.findByText("Enter your first name")).toBeInTheDocument();
+      expect(screen.getByText("Enter your company name")).toBeInTheDocument();
+      expect(mockInsert).not.toHaveBeenCalled();
     });
 
-    it("shows an error toast and does not navigate when provisioning fails", async () => {
-      mockSignUp.mockResolvedValueOnce({ data: { user: { id: "user-123" } }, error: null });
-      mockRpc.mockResolvedValueOnce({ data: null, error: { message: "User already provisioned" } });
+    it("rejects a phone number with letters", async () => {
+      renderSignup();
+      fillForm({ phone: "call me" });
+      submit();
 
+      expect(await screen.findByText(/phone number can only contain/i)).toBeInTheDocument();
+      expect(mockInsert).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Failed request", () => {
+    it("explains a duplicate pending request instead of showing the constraint", async () => {
+      mockInsert.mockResolvedValueOnce({ error: { code: "23505", message: "duplicate key value" } });
       renderSignup();
       fillForm();
-      fireEvent.submit(screen.getByRole("button", { name: /create account/i }));
+      submit();
 
       await waitFor(() => {
-        expect(mockToastError).toHaveBeenCalledWith("User already provisioned");
-        expect(mockNavigate).not.toHaveBeenCalled();
+        expect(mockToastError).toHaveBeenCalledWith(expect.stringMatching(/already have a request/i));
       });
+      expect(screen.queryByRole("heading", { name: /request received/i })).not.toBeInTheDocument();
+    });
+
+    it("shows the error message for any other failure", async () => {
+      mockInsert.mockResolvedValueOnce({ error: { code: "42501", message: "permission denied" } });
+      renderSignup();
+      fillForm();
+      submit();
+
+      await waitFor(() => expect(mockToastError).toHaveBeenCalledWith("permission denied"));
+      expect(screen.queryByRole("heading", { name: /request received/i })).not.toBeInTheDocument();
     });
   });
 
   describe("Loading state", () => {
     it("disables the button and shows loading text while submitting", async () => {
-      let resolveSignUp!: (v: any) => void;
-      mockSignUp.mockReturnValueOnce(new Promise((r) => (resolveSignUp = r)));
-
+      let resolve!: (v: { error: null }) => void;
+      mockInsert.mockReturnValueOnce(new Promise((r) => (resolve = r)));
       renderSignup();
       fillForm();
-      fireEvent.submit(screen.getByRole("button", { name: /create account/i }));
+      submit();
 
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: /creating account/i })).toBeDisabled();
+        expect(screen.getByRole("button", { name: /sending request/i })).toBeDisabled();
       });
 
-      resolveSignUp({ data: { user: null }, error: { message: "cancelled" } });
+      resolve({ error: null });
     });
   });
 });

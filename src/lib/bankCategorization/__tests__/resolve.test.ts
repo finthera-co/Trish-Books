@@ -217,13 +217,16 @@ describe("classifyLine — Tier 1 (account_type → canonical → mapping)", () 
     expect(r).toMatchObject({ kind: "suspense", reason: "inactive_account_mapping" });
   });
 
-  it("mapping to a non-postable (header) account → suspense inactive_account_mapping", () => {
+  it("an explicit mapping to a parent (header) account posts there — parents accept postings", () => {
+    // Since 2026-12-01 parent accounts take postings (QuickBooks parity);
+    // is_postable only means "has sub-accounts". Only the automatic Tier 1b
+    // name match prefers leaves (see "ignores non-postable (header) accounts").
     const entries: AccountMapEntry[] = [
       { id: "m1", canonicalCategory: "salary", accountId: ACC.header, expectedSide: "debit", isActive: true },
     ];
     const ctx = makeCtx({ accountMap: makeAccountMap(entries) });
     const r = classifyLine(makeLine({ debit: 5000, rawAccountType: "Salary" }), ctx);
-    expect(r).toMatchObject({ kind: "suspense", reason: "inactive_account_mapping" });
+    expect(r).toMatchObject({ kind: "resolved", accountId: ACC.header, tier: 1 });
   });
 });
 
