@@ -1,5 +1,5 @@
 import type { TaxInvoiceModel } from "@/lib/taxInvoiceData";
-import { totalsRows } from "@/lib/taxInvoicePdf";
+import { totalsRows, issuedOn } from "@/lib/taxInvoicePdf";
 
 // Same formatter the PDF uses, so the screen and the downloaded document state
 // identical figures to the cent.
@@ -28,6 +28,19 @@ export default function TaxInvoiceDocument({ model }: { model: TaxInvoiceModel }
 
   return (
     <div className="mx-auto bg-white text-black" style={{ width: "210mm", padding: "15mm", fontFamily: "Arial, Helvetica, sans-serif", fontSize: "11px" }}>
+      {/* Issue state. A preview is not the document and must say so; once
+          issued, the screen shows when the original went out. */}
+      {model.issue.kind === "preview" ? (
+        <div className="mb-3 border-2 border-dashed border-red-600 px-3 py-1.5 text-center text-xs font-bold tracking-wide text-red-700">
+          PREVIEW — NOT ISSUED. Downloading the PDF issues the tax invoice and locks this invoice.
+        </div>
+      ) : (
+        <div className="mb-3 text-right text-[10px]">
+          Original issued {issuedOn(model.issue)}
+          {model.issue.copyNo > 0 ? ` · ${model.issue.copyNo} cop${model.issue.copyNo === 1 ? "y" : "ies"} since` : ""}
+        </div>
+      )}
+
       {/* Title */}
       <div className="flex justify-center mb-3">
         <div className="border-2 border-black px-8 py-2 text-center">

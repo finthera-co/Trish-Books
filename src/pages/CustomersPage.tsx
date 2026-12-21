@@ -18,6 +18,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTaxes, useAccounts } from "@/hooks/useData";
 import { useCustomersWithBalance, useCreateCustomerWithOB, useUpdateCustomer, useDeleteCustomer } from "@/hooks/useSubledgerData";
+import { isValidTin } from "@/lib/taxInvoiceData";
 
 const PAYMENT_TERMS = [
   { value: "due_on_receipt", label: "Due on Receipt" },
@@ -252,6 +253,8 @@ export default function CustomersPage() {
 
   const handleSubmit = async () => {
     if (!form.name.trim() || !tenantId) return;
+    // A tax invoice needs the purchaser's 9-digit TIN; catch typos at entry.
+    if (form.tin.trim() && !isValidTin(form.tin)) return toast.error("TIN must be exactly 9 digits (the IRD Taxpayer Identification Number) — or leave it blank.");
     try {
       const payload = buildPayload();
       let customerId = editId;
@@ -411,7 +414,10 @@ export default function CustomersPage() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <Label>TIN</Label>
-                    <Input value={form.tin} onChange={(e) => set({ tin: e.target.value })} />
+                    <Input value={form.tin} onChange={(e) => set({ tin: e.target.value })} inputMode="numeric" maxLength={9} placeholder="9 digits" />
+                    {form.tin.trim() && !isValidTin(form.tin) && (
+                      <p className="mt-1 text-xs text-destructive">Must be exactly 9 digits.</p>
+                    )}
                   </div>
                   <div>
                     <Label>VAT Registration No.</Label>

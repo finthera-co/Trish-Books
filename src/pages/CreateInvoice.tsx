@@ -206,6 +206,13 @@ export default function CreateInvoice() {
       const credited = (((inv as any).ar_credit_notes as any[]) || [])
         .filter((c: any) => !["draft", "voided"].includes(c.status))
         .reduce((sum: number, c: any) => sum + Number(c.amount || 0), 0);
+      // An issued tax invoice locks the invoice (DB trigger + post-invoice);
+      // say so here instead of letting the save fail at the unpost.
+      if ((inv as any).tax_invoice_issued_at) {
+        toast.error("A tax invoice has been issued for this invoice — it can't be edited. Raise a VAT credit note instead.");
+        navigate("/sales/invoices");
+        return;
+      }
       if (paid > 0.005 || credited > 0.005) {
         toast.error(
           paid > 0.005

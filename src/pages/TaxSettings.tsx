@@ -24,6 +24,8 @@ import {
 } from "@/hooks/useTaxEngine";
 import { calculateLineTax, calculateApit, type TaxMemberInput } from "@/lib/taxEngine";
 import { useAuth } from "@/contexts/AuthContext";
+import { isValidTin } from "@/lib/taxInvoiceData";
+import { toast } from "sonner";
 
 const fmt = (n: number) =>
   n.toLocaleString("en-LK", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -132,7 +134,13 @@ function TaxProfileTab() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <Label>TIN</Label>
-            <Input value={form.tin} onChange={(e) => setForm({ ...form, tin: e.target.value })} />
+            <Input value={form.tin} onChange={(e) => setForm({ ...form, tin: e.target.value })} inputMode="numeric" maxLength={9} placeholder="9 digits" />
+            {form.tin.trim() && !isValidTin(form.tin) && (
+              <p className="mt-1 text-xs text-destructive">Must be exactly 9 digits.</p>
+            )}
+            {form.is_vat_registered && !form.tin.trim() && (
+              <p className="mt-1 text-xs text-destructive">Required when VAT registered — it prints on every tax invoice.</p>
+            )}
           </div>
           <div>
             <Label>Default sales tax group</Label>
@@ -158,13 +166,18 @@ function TaxProfileTab() {
           </div>
         </div>
 
-        <Button onClick={() => save.mutate({
+        <Button onClick={() => {
+          // The supplier TIN prints on every tax invoice (Gazette 2481/22 §2.1(a)).
+          if (form.tin.trim() && !isValidTin(form.tin)) return toast.error("TIN must be exactly 9 digits.");
+          if (form.is_vat_registered && !form.tin.trim()) return toast.error("A VAT-registered company must have its 9-digit TIN set.");
+          save.mutate({
           ...form,
           vat_registration_number: form.vat_registration_number || null,
           vat_registered_from: form.vat_registered_from || null,
           sscl_registration_number: form.sscl_registration_number || null,
-          tin: form.tin || null,
-        })} disabled={save.isPending}>
+          tin: form.tin.trim() || null,
+        });
+        }} disabled={save.isPending}>
           {save.isPending ? "Saving..." : "Save Tax Profile"}
         </Button>
       </CardContent>

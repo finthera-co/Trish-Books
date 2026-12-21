@@ -20,6 +20,8 @@ import InvoiceDetails from "@/components/invoices/InvoiceDetails";
 import InvoiceDocumentViewer from "@/components/invoices/InvoiceDocumentViewer";
 import { useReceiptedInvoiceIds } from "@/hooks/useInvoiceReceipts";
 import { useMyPermissions } from "@/hooks/usePermissions";
+import { useTaxProfile } from "@/hooks/useTaxEngine";
+import { formatGazetteDate } from "@/lib/gazetteFormat";
 import { useAuth } from "@/contexts/AuthContext";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -118,6 +120,9 @@ export default function Invoices() {
   const navigate = useNavigate();
   const { appUser, isCompanyAdmin } = useAuth();
   const queryClient = useQueryClient();
+  // The statutory tax invoice exists only for VAT-registered tenants.
+  const { data: taxProfile } = useTaxProfile();
+  const vatRegistered = !!taxProfile?.is_vat_registered;
   // The invoice register is a wide table (balances sit at the far right), so
   // give it the module sidebar's width; the NavRail stays for navigation.
   const sidebarHidden = useHideSidebar();
@@ -391,8 +396,15 @@ export default function Invoices() {
     if (!tenantId) return toast.error("Missing tenant for this invoice");
     setProcessing(true);
     try {
-      await downloadTaxInvoicePdf(inv.id, tenantId);
-      toast.success("Tax invoice downloaded");
+      const issued = await downloadTaxInvoicePdf(inv.id, tenantId);
+      toast.success(
+        issued.issue.kind === "copy"
+          ? `Copy ${issued.issue.copyNo} of tax invoice ${issued.invoiceNo} downloaded`
+          : `Tax invoice ${issued.invoiceNo} issued — the invoice is now locked; correct it with a VAT credit note`
+      );
+      // The issue locks the invoice: refresh the row so Edit/Void grey out.
+      queryClient.invalidateQueries({ queryKey: ["invoices"] });
+      if (taxPreviewOpen) setTaxPreviewModel(issued);
     } catch (e: any) {
       // A TaxInvoiceError is a statutory refusal, not a failure — its message
       // already says what to do, so it is shown on its own.
@@ -492,11 +504,17 @@ export default function Invoices() {
     if (!window.confirm(`Void ${selectedPosted.length} posted invoice(s)? This creates reversing journals and cannot be undone.`)) return;
     setProcessing(true);
     let ok = 0;
+    let locked = 0;
     for (const inv of selectedPosted) {
+      // An issued tax invoice can't be voided — the server refuses too.
+      if ((inv as any).tax_invoice_issued_at) { locked++; continue; }
       try { await postInvoice.mutateAsync({ invoice_id: inv.id, action: "void" }); ok++; } catch { /* */ }
     }
     setProcessing(false); clearSelection();
-    toast.success(`Voided ${ok} of ${selectedPosted.length} invoice(s)`);
+    toast.success(
+      `Voided ${ok} of ${selectedPosted.length} invoice(s)` +
+      (locked ? ` — ${locked} skipped: tax invoice issued, raise a VAT credit note instead` : "")
+    );
   };
 
   const stats = {
@@ -705,6 +723,13 @@ export default function Invoices() {
                   // Anything not a draft and not voided has been posted to the GL.
                   const isPosted = !isDraft && !isVoided;
                   const hasReceipt = !!receiptedIds?.has(inv.id);
+                  // Once the statutory tax invoice is out, the invoice is
+                  // locked (DB trigger + post-invoice); corrections go through
+                  // a VAT credit note.
+                  const taxIssued = !!(inv as any).tax_invoice_issued_at;
+                  const lockedReason = taxIssued
+                    ? `Tax invoice issued ${formatGazetteDate((inv as any).tax_invoice_issued_at)} — raise a VAT credit note instead`
+                    : "";
                   // A posted invoice can be reopened for editing only while
                   // nothing has settled against it — once money (or a receipt)
                   // is attached, the instruments are a void or a credit note.
@@ -874,12 +899,28 @@ export default function Invoices() {
                               <DropdownMenuItem onClick={() => handleDownload(inv)} disabled={processing}>
                                 <Download className="w-4 h-4 mr-2" /> Invoice (Template)
                               </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleTaxInvoicePreview(inv)} disabled={processing}>
-                                <Eye className="w-4 h-4 mr-2" /> View Tax Invoice
-                              </DropdownMenuItem>
-                              <DropdownMenuItem onClick={() => handleTaxInvoiceDownload(inv)} disabled={processing}>
-                                <FileText className="w-4 h-4 mr-2" /> Tax Invoice (PDF)
-                              </DropdownMenuItem>
+                              {vatRegistered && (
+                                <>
+                                  <DropdownMenuItem
+                                    onClick={() => handleTaxInvoicePreview(inv)}
+                                    disabled={processing || !isPosted}
+                                    title={!isPosted ? `A tax invoice can't be raised for a ${inv.status} invoice` : undefined}
+                                  >
+                                    <Eye className="w-4 h-4 mr-2" /> View Tax Invoice
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() => handleTaxInvoiceDownload(inv)}
+                                    disabled={processing || !isPosted}
+                                    title={
+                                      !isPosted ? `A tax invoice can't be raised for a ${inv.status} invoice`
+                                        : taxIssued ? "Downloads a copy, marked COPY"
+                                        : "Issues the tax invoice and locks this invoice"
+                                    }
+                                  >
+                                    <FileText className="w-4 h-4 mr-2" /> {taxIssued ? "Tax Invoice (copy PDF)" : "Tax Invoice (issue PDF)"}
+                                  </DropdownMenuItem>
+                                </>
+                              )}
                               {!isVoided && (
                                 <>
                                   <DropdownMenuItem onClick={() => { setSelectedInvoice(inv); setDetailsOpen(true); }}>
@@ -935,9 +976,10 @@ export default function Invoices() {
                                 <>
                                   <DropdownMenuItem
                                     onClick={() => navigate(`/sales/invoices/${inv.id}/edit`)}
-                                    disabled={settled}
+                                    disabled={settled || taxIssued}
                                     title={
-                                      settled
+                                      taxIssued ? lockedReason
+                                        : settled
                                         ? "A paid, receipted or credited invoice cannot be edited — void it or raise a credit note"
                                         : "Reverses the journal and re-posts it from the edited figures"
                                     }
@@ -963,7 +1005,12 @@ export default function Invoices() {
                                     {hasReceipt ? "View Receipt" : "Issue Receipt"}
                                   </DropdownMenuItem>
                                   <DropdownMenuSeparator />
-                                  <DropdownMenuItem className="text-destructive" onClick={() => { setVoidDialogInvoice(inv); setVoidReason(""); }}>
+                                  <DropdownMenuItem
+                                    className="text-destructive"
+                                    onClick={() => { setVoidDialogInvoice(inv); setVoidReason(""); }}
+                                    disabled={taxIssued}
+                                    title={taxIssued ? lockedReason : undefined}
+                                  >
                                     <Ban className="w-4 h-4 mr-2" /> Void Invoice
                                   </DropdownMenuItem>
                                 </>
@@ -1013,14 +1060,13 @@ export default function Invoices() {
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Tax Invoice — {taxPreviewModel?.invoiceNo}</DialogTitle>
-            <DialogDescription>IRD Gazette 2481/22 statutory format. Review before issuing.</DialogDescription>
+            <DialogDescription>
+              IRD Gazette 2481/22 statutory format.{" "}
+              {taxPreviewModel?.issue.kind === "preview"
+                ? "Review before issuing — issuing locks the invoice."
+                : "Already issued; further downloads are marked COPY."}
+            </DialogDescription>
           </DialogHeader>
-          {(!taxPreviewModel?.supplier.tin || !taxPreviewModel?.purchaser.tin) && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-              {!taxPreviewModel?.supplier.tin && <p>Supplier TIN is missing — set it in Settings → Company Information.</p>}
-              {!taxPreviewModel?.purchaser.tin && <p>Purchaser TIN is missing — set it on the customer record.</p>}
-            </div>
-          )}
           {taxPreviewModel && (
             <div className="overflow-x-auto rounded border border-border bg-white">
               <TaxInvoiceDocument model={taxPreviewModel} />
@@ -1029,7 +1075,8 @@ export default function Invoices() {
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setTaxPreviewOpen(false)}>Close</Button>
             <Button onClick={() => taxPreviewInvoice && handleTaxInvoiceDownload(taxPreviewInvoice)} disabled={processing}>
-              <FileText className="w-4 h-4 mr-1.5" /> Download PDF
+              <FileText className="w-4 h-4 mr-1.5" />
+              {taxPreviewModel?.issue.kind === "preview" ? "Issue & download PDF" : "Download copy"}
             </Button>
           </div>
         </DialogContent>

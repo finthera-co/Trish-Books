@@ -111,6 +111,22 @@ Deno.serve(async (req) => {
       .eq("tenant_id", appUser.tenant_id)
       .maybeSingle();
 
+    // ── Issued tax invoice = locked (Gazette 2481/22) ──────────────────
+    // Once the statutory tax invoice has gone out, the customer may have
+    // claimed input VAT on it. Reopening or voiding would let a different
+    // document circulate under the same serial, so corrections go through a
+    // VAT credit note. trg_guard_issued_tax_invoice is the backstop.
+    if ((action === "void" || action === "unpost") && (invoice as any).tax_invoice_issued_at) {
+      // Gazette date format (MM/DD/YYYY), Colombo time — same as the DB trigger's message.
+      const issuedOn = new Date((invoice as any).tax_invoice_issued_at).toLocaleDateString("en-US", {
+        timeZone: "Asia/Colombo", month: "2-digit", day: "2-digit", year: "numeric",
+      });
+      return json({
+        ok: false,
+        error: `A tax invoice was issued for this invoice on ${issuedOn}. Raise a VAT credit note (or a supplementary invoice) instead of editing or voiding it.`,
+      }, 200);
+    }
+
     // ═══════════════════════════════════════════════════════════════════
     // VOID FLOW
     // ═══════════════════════════════════════════════════════════════════
@@ -554,6 +570,13 @@ Deno.serve(async (req) => {
         if (!c.is_active) errors.push(`Tax code ${c.code} is inactive`);
         if (c.tax_type === "VAT" && !taxProfile?.is_vat_registered) {
           errors.push(`Cannot charge ${c.code}: tenant is not VAT-registered (Settings → Tax Configuration)`);
+        }
+        // VAT may only be charged from the day registration took effect.
+        if (c.tax_type === "VAT" && taxProfile?.vat_registered_from && issue < taxProfile.vat_registered_from) {
+          errors.push(
+            `Cannot charge ${c.code}: the invoice date ${issue} is before VAT registration took effect ` +
+            `(${taxProfile.vat_registered_from}). Remove VAT or correct the registration date (Settings → Tax Configuration).`,
+          );
         }
         if (c.tax_type === "SSCL" && !taxProfile?.is_sscl_liable) {
           errors.push(`Cannot charge ${c.code}: tenant is not SSCL-liable (Settings → Tax Configuration)`);

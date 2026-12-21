@@ -109,7 +109,7 @@
 
 ## UI conventions
 - Dates: `formatDate`, `formatDateTime`, `formatMonth`… from `@/lib/format`. Never `toLocaleDateString`.
-  ISO for storage/inputs. Carve-outs: `gazetteFormat.ts` (MM/DD/YYYY, statutory VAT invoice), designer per-template format.
+  ISO for storage/inputs. Carve-outs: `gazetteFormat.ts` (MM/DD/YYYY, statutory VAT tax invoice + VAT credit note), designer per-template format.
 - Money: `src/lib/currency.ts`. Account pickers: `components/shared/AccountCombobox|AccountSelector`.
 - Exports: `reportExcel.ts`, `reportPdf.ts`, `pdfTheme.ts`, `csvExport.ts`. Exports log to `audit_logs`.
 - Shell: `AppLayout` + `GlobalTopNav` + `NavRail` flyout (⌘B), `ModuleDashboard` per module, `WindowManager`.

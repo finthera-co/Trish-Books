@@ -10,6 +10,7 @@ const model = (over: Partial<TaxInvoiceModel>): TaxInvoiceModel => ({
   lines: [], totalValueOfSupply: 0, vatBands: [{ rate: 0, base: 0, vat: 0 }],
   vatAmount: 0, totalIncludingVat: 0, totalInWords: "", currency: "LKR",
   apportioned: false,
+  issue: { kind: "original", copyNo: 0, issuedAt: "2026-12-07T10:00:00Z" },
   ...over,
 });
 

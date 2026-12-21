@@ -6898,6 +6898,9 @@ export type Database = {
           status: string
           subtotal: number
           tax_amount: number
+          tax_invoice_copy_count: number
+          tax_invoice_issued_at: string | null
+          tax_invoice_issued_by: string | null
           template_id: string | null
           tenant_id: string
           terms: string | null
@@ -6947,6 +6950,9 @@ export type Database = {
           status?: string
           subtotal?: number
           tax_amount?: number
+          tax_invoice_copy_count?: number
+          tax_invoice_issued_at?: string | null
+          tax_invoice_issued_by?: string | null
           template_id?: string | null
           tenant_id: string
           terms?: string | null
@@ -6995,6 +7001,9 @@ export type Database = {
           status?: string
           subtotal?: number
           tax_amount?: number
+          tax_invoice_copy_count?: number
+          tax_invoice_issued_at?: string | null
+          tax_invoice_issued_by?: string | null
           template_id?: string | null
           tenant_id?: string
           terms?: string | null
@@ -7051,6 +7060,13 @@ export type Database = {
             columns: ["revenue_account_id"]
             isOneToOne: false
             referencedRelation: "accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "invoices_tax_invoice_issued_by_fkey"
+            columns: ["tax_invoice_issued_by"]
+            isOneToOne: false
+            referencedRelation: "users"
             referencedColumns: ["id"]
           },
           {
@@ -12393,6 +12409,7 @@ export type Database = {
           tax_type: string
           tenant_id: string
           updated_at: string
+          vat_treatment: string | null
           wht_payable_account_id: string | null
           wht_receivable_account_id: string | null
         }
@@ -12414,6 +12431,7 @@ export type Database = {
           tax_type: string
           tenant_id: string
           updated_at?: string
+          vat_treatment?: string | null
           wht_payable_account_id?: string | null
           wht_receivable_account_id?: string | null
         }
@@ -12434,6 +12452,7 @@ export type Database = {
           tax_type?: string
           tenant_id?: string
           updated_at?: string
+          vat_treatment?: string | null
           wht_payable_account_id?: string | null
           wht_receivable_account_id?: string | null
         }
@@ -14812,6 +14831,14 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      issue_tax_invoice: {
+        Args: { p_invoice_id: string }
+        Returns: {
+          copy_no: number
+          is_copy: boolean
+          issued_at: string
+        }[]
       }
       je_deleted_filter_sql: {
         Args: { p_search: string; p_source: string }
