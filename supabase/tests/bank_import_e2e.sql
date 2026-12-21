@@ -131,10 +131,16 @@ BEGIN
   PERFORM pg_temp.eq('post.all_balanced', v_n, 0);
 
   -- ══ 3. Transactions cash-flow sync ═══════════════════════════════════════
+  -- Only the salary line counts. The 150 suspense line sits in 6010
+  -- Unrecognized Payments, an Asset since 20260818214725 (suspense is a
+  -- balance-sheet holding account, not an expense), so it stays out of the
+  -- income/expense feed until it is cleared to a real category (section 9).
   PERFORM pg_temp.eq('txsync.expense_amount',
-    (SELECT COALESCE(sum(amount),0) FROM public.transactions WHERE tenant_id=t.tenant_id AND type='expense'), 5150::numeric);
+    (SELECT COALESCE(sum(amount),0) FROM public.transactions WHERE tenant_id=t.tenant_id AND type='expense'), 5000::numeric);
+  PERFORM pg_temp.eq('txsync.suspense_not_in_cashflow',
+    (SELECT count(*) FROM public.transactions WHERE tenant_id=t.tenant_id AND date='2025-07-06')::int, 0);
   PERFORM pg_temp.eq('txsync.monthly_financials_expense',
-    (SELECT COALESCE(sum(total_expense),0) FROM public.monthly_financials WHERE tenant_id=t.tenant_id), 5150::numeric);
+    (SELECT COALESCE(sum(total_expense),0) FROM public.monthly_financials WHERE tenant_id=t.tenant_id), 5000::numeric);
 
   -- ══ 4. Immutability of posted records ════════════════════════════════════
   SELECT id INTO v_line FROM public.bank_statement_lines WHERE batch_id=v_b LIMIT 1;
@@ -195,8 +201,9 @@ BEGIN
     SELECT jl.id INTO v_recjl FROM public.journal_lines jl
       JOIN public.bank_statement_lines l ON l.journal_entry_id=jl.journal_entry_id
      WHERE l.batch_id=v_rec AND jl.account_id=v_salary LIMIT 1;
-    INSERT INTO public.bank_feed_transactions(tenant_id,bank_account_id,transaction_date,amount,state,status,matched_journal_line_id)
-      VALUES(t.tenant_id,t.bank_id,'2025-12-05',7000,'matched','matched',v_recjl);
+    -- `status` is the only feed status; the old `state` column was dropped.
+    INSERT INTO public.bank_feed_transactions(tenant_id,bank_account_id,transaction_date,amount,status,matched_journal_line_id)
+      VALUES(t.tenant_id,t.bank_id,'2025-12-05',7000,'matched',v_recjl);
     PERFORM pg_temp.expect_error('undo.reconciled','RECONCILED',
       format('SELECT public.undo_bank_statement_batch(%L,%L)', v_rec, 'x'));
   END;
