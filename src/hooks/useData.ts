@@ -50,7 +50,7 @@ export function useNextAccountCode(accountType: string, parentId: string | null,
 }
 
 // Helper: Write audit log
-async function writeAuditLog(action: string, tableName: string, recordId?: string, details?: Record<string, any>) {
+export async function writeAuditLog(action: string, tableName: string, recordId?: string, details?: Record<string, any>) {
   try {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
@@ -238,7 +238,7 @@ export function useCreateAccount() {
   const queryClient = useQueryClient();
   const { appUser } = useAuth();
   return useMutation({
-    mutationFn: async (account: { account_name: string; account_code: string; account_type: string; account_subtype?: string; parent_account_id?: string; category_id?: string; created_from?: string }) => {
+    mutationFn: async (account: { account_name: string; account_code: string; account_type: string; account_subtype?: string; parent_account_id?: string; category_id?: string; created_from?: string; description?: string }) => {
       const { deriveAccountFlags, inheritParentFlags, buildAccountsMap, getInvalidationKeys } = await import("@/lib/accountMappingEngine");
       const flags = deriveAccountFlags(account.account_subtype);
 
@@ -290,7 +290,7 @@ export function useCreateAccount() {
 export function useUpdateAccount() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, ...updates }: { id: string; account_name?: string; account_code?: string; account_type?: string; account_subtype?: string | null; parent_account_id?: string | null; category_id?: string | null; is_active?: boolean }) => {
+    mutationFn: async ({ id, ...updates }: { id: string; account_name?: string; account_code?: string; account_type?: string; account_subtype?: string | null; parent_account_id?: string | null; category_id?: string | null; is_active?: boolean; description?: string | null }) => {
       // Auto-derive subledger fields if subtype is being updated
       if ('account_subtype' in updates) {
         const { deriveAccountFlags } = await import("@/lib/accountMappingEngine");
@@ -625,7 +625,22 @@ export function useAccountLedgerFacets(accountId?: string, dateFrom?: string, da
   });
 }
 
-export type JournalStatusFilter = "all" | "posted" | "voided";
+/**
+ * "deleted" is not a status any row carries — delete_journal_entry() is a hard
+ * delete. It selects an entirely separate read (list_deleted_journal_entries)
+ * that reconstructs removed entries from their audit_logs snapshot, so it is
+ * mutually exclusive with the others rather than part of "all".
+ */
+export type JournalStatusFilter = "all" | "posted" | "voided" | "deleted";
+
+/**
+ * How the list is ordered. "entry_date" is the accounting view; "created_at"
+ * ("Recently entered") surfaces what was actually keyed in most recently — an
+ * entry backdated to March but entered today sits hundreds of pages down under
+ * the default order. A sort, not a filter: the result set and the count are
+ * identical either way.
+ */
+export type JournalOrder = "entry_date" | "created_at";
 export type JournalSourceFilter =
   | "all" | "manual" | "invoice" | "payment_received"
   | "credit_note" | "depreciation" | "opening_balance" | "other";
@@ -645,12 +660,18 @@ export interface JournalPageParams {
   search?: string;
   status?: JournalStatusFilter;
   source?: JournalSourceFilter;
+  order?: JournalOrder;
 }
 
 export interface JournalPageRow {
   id: string;
   entry_date: string;
   created_at: string;
+  /** Deleted-view only: audit_logs row id, the other half of that view's cursor. */
+  audit_id?: string;
+  /** Deleted-view only: when the entry was removed, and by whom. */
+  deleted_at?: string;
+  deleted_by?: string;
   description: string;
   reference: string | null;
   status: string;
@@ -667,12 +688,26 @@ export interface JournalPageRow {
     account_id: string;
     debit: number;
     credit: number;
+    /** The line's own narration; null means it inherits the entry description. */
+    memo: string | null;
+    /** Insertion order — the lines arrive sorted by it, as on the detail page. */
+    seq: number | null;
     accounts: { account_code: string | null; account_name: string | null } | null;
   }>;
 }
 
 export const journalCursorOf = (row: JournalPageRow | undefined): JournalCursor | null =>
   row ? { entry_date: row.entry_date, created_at: row.created_at, id: row.id } : null;
+
+/**
+ * The deleted view is ordered by when the entry was removed, so its keyset runs
+ * on (audit_logs.created_at, audit_logs.id) rather than the entry's own columns.
+ * Reuses the JournalCursor shape so the page keeps one nav state for both views.
+ */
+export const journalDeletedCursorOf = (row: JournalPageRow | undefined): JournalCursor | null =>
+  row?.audit_id && row?.deleted_at
+    ? { entry_date: row.entry_date, created_at: row.deleted_at, id: row.audit_id }
+    : null;
 
 /**
  * One page of journal entries via keyset (cursor) pagination.
@@ -688,11 +723,11 @@ export const journalCursorOf = (row: JournalPageRow | undefined): JournalCursor 
  * format(%L) — so no escaping is needed (or wanted) on this side.
  */
 export function useJournalEntriesPage(params: JournalPageParams) {
-  const { cursor, backward = false, pageSize, search = "", status = "all", source = "all" } = params;
+  const { cursor, backward = false, pageSize, search = "", status = "all", source = "all", order = "entry_date" } = params;
   return useQuery({
     // Keyed under "journal_entries" so the invalidateQueries(["journal_entries"])
     // calls scattered across the app refresh this by prefix match too.
-    queryKey: ["journal_entries", "page", { cursor, backward, pageSize, search, status, source }],
+    queryKey: ["journal_entries", "page", { cursor, backward, pageSize, search, status, source, order }],
     queryFn: async () => {
       const { data, error } = await supabase.rpc("list_journal_entries", {
         p_limit: pageSize,
@@ -703,6 +738,7 @@ export function useJournalEntriesPage(params: JournalPageParams) {
         p_cursor_created: cursor?.created_at ?? null,
         p_cursor_id: cursor?.id ?? null,
         p_backward: backward,
+        p_order: order,
       });
       if (error) throw error;
       return (data ?? []) as unknown as JournalPageRow[];
@@ -734,7 +770,52 @@ export function useJournalEntriesCount(
   });
 }
 
-/** Entry counts for the stat cards — three tallies in one round trip. */
+/**
+ * One page of hard-deleted entries, rebuilt from their audit_logs snapshot.
+ *
+ * A separate query rather than a branch inside useJournalEntriesPage: these rows
+ * come from a different table, are ordered by deletion time, and are read-only —
+ * folding them into the live list would mean a UNION that no index can serve.
+ */
+export function useDeletedJournalEntriesPage(params: JournalPageParams) {
+  const { cursor, backward = false, pageSize, search = "", source = "all" } = params;
+  return useQuery({
+    queryKey: ["journal_entries", "deleted", "page", { cursor, backward, pageSize, search, source }],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("list_deleted_journal_entries", {
+        p_limit: pageSize,
+        p_search: search || null,
+        p_source: source === "all" ? null : source,
+        // The cursor's created_at/id carry the audit row's timestamp and id here
+        // — see journalDeletedCursorOf.
+        p_cursor_deleted: cursor?.created_at ?? null,
+        p_cursor_audit: cursor?.id ?? null,
+        p_backward: backward,
+      });
+      if (error) throw error;
+      return (data ?? []) as unknown as JournalPageRow[];
+    },
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Total deleted entries matching the current search/source. */
+export function useDeletedJournalEntriesCount(search = "", source: JournalSourceFilter = "all") {
+  return useQuery({
+    queryKey: ["journal_entries", "deleted", "count", { search, source }],
+    queryFn: async () => {
+      const { data, error } = await supabase.rpc("count_deleted_journal_entries", {
+        p_search: search || null,
+        p_source: source === "all" ? null : source,
+      });
+      if (error) throw error;
+      return Number(data ?? 0);
+    },
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Entry counts for the stat cards — four tallies in one round trip. */
 export function useJournalEntryStats() {
   return useQuery({
     queryKey: ["journal_entries", "stats"],
@@ -746,6 +827,7 @@ export function useJournalEntryStats() {
         total: Number(row?.total ?? 0),
         posted: Number(row?.posted ?? 0),
         voided: Number(row?.voided ?? 0),
+        deleted: Number(row?.deleted ?? 0),
       };
     },
     // Whole-table tallies; not worth re-counting on every navigation.
@@ -1252,6 +1334,52 @@ export function useAuditLogs() {
   });
 }
 
+export interface AccountAuditLogRow {
+  id: string;
+  action: string;
+  details: Record<string, any> | null;
+  created_at: string;
+  users: { first_name: string | null; last_name: string | null } | null;
+}
+
+/** Change history for one account's own record (not transactions posted to it — see useAccountLedgerPage for that). */
+export function useAccountAuditHistory(accountId: string | undefined, limit = 50) {
+  return useQuery({
+    queryKey: ["audit_logs", "account", accountId, limit],
+    enabled: !!accountId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("audit_logs")
+        .select("id, action, details, created_at, users(first_name, last_name)")
+        .eq("table_name", "accounts")
+        .eq("record_id", accountId!)
+        .order("created_at", { ascending: false })
+        .limit(limit);
+      if (error) throw error;
+      return (data ?? []) as unknown as AccountAuditLogRow[];
+    },
+  });
+}
+
+/** Change history for one check (payment_vouchers record) — created/voided events. */
+export function useCheckAuditHistory(voucherId: string | undefined, limit = 50) {
+  return useQuery({
+    queryKey: ["audit_logs", "payment_voucher", voucherId, limit],
+    enabled: !!voucherId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("audit_logs")
+        .select("id, action, details, created_at, users(first_name, last_name)")
+        .eq("table_name", "payment_vouchers")
+        .eq("record_id", voucherId!)
+        .order("created_at", { ascending: false })
+        .limit(limit);
+      if (error) throw error;
+      return (data ?? []) as unknown as AccountAuditLogRow[];
+    },
+  });
+}
+
 // Subscription Plans
 export function useSubscriptionPlans() {
   return useQuery({
@@ -1273,131 +1401,6 @@ export function useRoles() {
       if (error) throw error;
       return data;
     },
-  });
-}
-
-// Employees
-export function useEmployees() {
-  return useQuery({
-    queryKey: ["employees"],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("employees").select("*").order("first_name");
-      if (error) throw error;
-      return data;
-    },
-  });
-}
-
-export function useCreateEmployee() {
-  const queryClient = useQueryClient();
-  const { appUser } = useAuth();
-  return useMutation({
-    mutationFn: async (employee: {
-      first_name: string; last_name: string;
-      email?: string; personal_phone?: string;
-      nic_number?: string; tin_number?: string;
-      date_of_birth?: string; gender?: string; civil_status?: string;
-      address_line1?: string; address_line2?: string; city?: string; district?: string; postal_code?: string;
-      designation?: string; department?: string; hire_date?: string;
-      employment_type?: string; pay_rate_type?: string; status?: string;
-      manager_id?: string; biometric_id?: string;
-      epf_number?: string; is_epf_applicable?: boolean; is_etf_applicable?: boolean; is_paye_applicable?: boolean;
-      bank_name?: string; bank_branch?: string; bank_account_no?: string; bank_account_name?: string;
-    }) => {
-      const { data, error } = await supabase.from("employees").insert({
-        ...employee,
-        tenant_id: appUser?.tenant_id,
-      }).select().single();
-      if (error) throw error;
-      writeAuditLog("Employee Created", "employees", data.id, { name: `${employee.first_name} ${employee.last_name}` });
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["employees"] });
-      toast.success("Employee added");
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-}
-
-/**
- * Creates an employee together with a self-service login account (role 'Employee')
- * in one atomic server call. Used when the admin supplies an email + temp password.
- */
-export function useProvisionEmployee() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (payload: Record<string, any>) => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error("Not authenticated");
-      const data = await invokeEdgeFunction<{
-        success?: boolean;
-        error?: string;
-        employee?: { id?: string };
-      }>("provision-employee", payload as unknown as Record<string, unknown>);
-      if (!data?.success) throw new Error(data?.error || "Failed to provision employee");
-      writeAuditLog("Employee Provisioned", "employees", data.employee?.id, { email: payload.email });
-      return data.employee;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["employees"] });
-      toast.success("Employee added with login access");
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-}
-
-export function useUpdateEmployee() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ id, ...updates }: {
-      id: string;
-      first_name?: string; last_name?: string;
-      email?: string; personal_phone?: string;
-      nic_number?: string; tin_number?: string;
-      date_of_birth?: string; gender?: string; civil_status?: string;
-      address_line1?: string; address_line2?: string; city?: string; district?: string; postal_code?: string;
-      designation?: string; department?: string; hire_date?: string;
-      employment_type?: string; pay_rate_type?: string; status?: string;
-      manager_id?: string; biometric_id?: string;
-      epf_number?: string; is_epf_applicable?: boolean; is_etf_applicable?: boolean; is_paye_applicable?: boolean;
-      bank_name?: string; bank_branch?: string; bank_account_no?: string; bank_account_name?: string;
-    }) => {
-      const { error } = await supabase.from("employees").update(updates).eq("id", id);
-      if (error) throw error;
-      writeAuditLog("Employee Updated", "employees", id, updates);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["employees"] });
-      toast.success("Employee updated");
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-}
-
-export function useDeleteEmployee() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ id, name }: { id: string; name?: string }) => {
-      // Block deletion when payroll history exists — those records reference this employee.
-      const { count, error: countError } = await supabase
-        .from("payroll_records")
-        .select("id", { count: "exact", head: true })
-        .eq("employee_id", id);
-      if (countError) throw countError;
-      if (count && count > 0) {
-        throw new Error("Cannot delete an employee with payroll history. Set their status to Inactive instead.");
-      }
-
-      const { error } = await supabase.from("employees").delete().eq("id", id);
-      if (error) throw error;
-      writeAuditLog("Employee Deleted", "employees", id, { name });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["employees"] });
-      toast.success("Employee deleted");
-    },
-    onError: (e: Error) => toast.error(e.message),
   });
 }
 
@@ -1431,6 +1434,22 @@ export function useCreateProduct() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["products"] });
       toast.success("Product created");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+export function useUpdateProduct() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...updates }: { id: string; name: string; description?: string | null; sku?: string | null; price: number; default_tax_group_id?: string | null; default_tax_code_id?: string | null; income_account_id?: string | null; expense_account_id?: string | null; type?: string }) => {
+      const { data, error } = await supabase.from("products").update(updates).eq("id", id).select().single();
+      if (error) throw error;
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      toast.success("Product updated");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -1501,83 +1520,6 @@ export function useCreateTax() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["taxes"] });
       toast.success("Tax rate created");
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-}
-
-// Payroll Records
-export function usePayrollRecords() {
-  return useQuery({
-    queryKey: ["payroll_records"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("payroll_records")
-        .select("*, employees(first_name, last_name, department)")
-        .order("period_start", { ascending: false });
-      if (error) throw error;
-      return data;
-    },
-  });
-}
-
-export function useCreatePayrollRecord() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (record: { employee_id: string; period_start: string; period_end: string; gross_salary: number; deductions: number; net_salary: number; payment_date?: string }) => {
-      const { data, error } = await supabase.from("payroll_records").insert(record).select().single();
-      if (error) throw error;
-      writeAuditLog("Payroll Record Created", "payroll_records", data.id, { employee_id: record.employee_id, net_salary: record.net_salary });
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["payroll_records"] });
-      toast.success("Payroll record created");
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-}
-
-// Employee compensation (dated history)
-export function useEmployeeCompensation(employeeId?: string) {
-  return useQuery({
-    queryKey: ["employee_compensation", employeeId],
-    enabled: !!employeeId,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("employee_compensation")
-        .select("*")
-        .eq("employee_id", employeeId!)
-        .order("effective_from", { ascending: false });
-      if (error) throw error;
-      return data;
-    },
-  });
-}
-
-export function useAddCompensation() {
-  const queryClient = useQueryClient();
-  const { appUser } = useAuth();
-  return useMutation({
-    mutationFn: async (payload: {
-      employee_id: string; effective_from: string;
-      basic_salary: number; pay_rate?: number; pay_frequency?: string; notes?: string;
-    }) => {
-      const { data, error } = await supabase.from("employee_compensation").insert({
-        ...payload,
-        is_current: true,
-        tenant_id: appUser?.tenant_id,
-        created_by: appUser?.id,
-      }).select().single();
-      if (error) throw error;
-      writeAuditLog("Compensation Updated", "employee_compensation", data.id,
-        { employee_id: payload.employee_id, basic_salary: payload.basic_salary });
-      return data;
-    },
-    onSuccess: (_d, vars) => {
-      queryClient.invalidateQueries({ queryKey: ["employee_compensation", vars.employee_id] });
-      queryClient.invalidateQueries({ queryKey: ["employees"] });
-      toast.success("Compensation updated");
     },
     onError: (e: Error) => toast.error(e.message),
   });

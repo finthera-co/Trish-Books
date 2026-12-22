@@ -41,6 +41,10 @@ export const RATE_LIMITS: Record<string, RateLimitRule[]> = {
   "financial-analyst":     [{ scope: "user", limit: 5,  windowSeconds: 60 },
                             { scope: "tenant", limit: 100, windowSeconds: 3600 }],
   "analyst-reindex":       [{ scope: "tenant", limit: 5, windowSeconds: 3600 }],
+  // Same loop shape as financial-analyst with a higher round cap, so the same
+  // tight limits. It only writes proposals, but every request is still model spend.
+  "bookkeeping-agent":     [{ scope: "user", limit: 5,  windowSeconds: 60 },
+                            { scope: "tenant", limit: 100, windowSeconds: 3600 }],
 
   // Deployed with verify_jwt=false. The handler checks is_super_admin() itself,
   // so this is not an authz hole — but unauthenticated callers still reach it and
@@ -52,24 +56,22 @@ export const RATE_LIMITS: Record<string, RateLimitRule[]> = {
 
   // Tier 2 — compute heavy
   "reconcile-engine":      [{ scope: "tenant", limit: 30, windowSeconds: 60 }],
-  "match-transactions":    [{ scope: "tenant", limit: 30, windowSeconds: 60 }],
+  "match-transactions":    [{ scope: "user",   limit: 10, windowSeconds: 60 },
+                            { scope: "tenant", limit: 30, windowSeconds: 60 }],
   "import-bank-statement": [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "forecast-backtest":     [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "forecast-cashflow":     [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "forecast-validation":   [{ scope: "user", limit: 20, windowSeconds: 60 }],
-  "simulate-payroll":      [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "simulate-scenario":     [{ scope: "user", limit: 20, windowSeconds: 60 }],
 
   // User administration — privesc-adjacent surfaces, kept deliberately modest.
   "create-user":           [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "update-user":           [{ scope: "user", limit: 20, windowSeconds: 60 }],
-  "provision-employee":    [{ scope: "user", limit: 20, windowSeconds: 60 }],
   "seed-chart-of-accounts":[{ scope: "tenant", limit: 10, windowSeconds: 3600 }],
 
   // Tier 3 — write path (generous; guards runaway loops, not humans)
   "post-invoice":            [{ scope: "user", limit: 120, windowSeconds: 60 }],
   "post-asset-transaction":  [{ scope: "user", limit: 120, windowSeconds: 60 }],
-  "post-payroll-gl":         [{ scope: "user", limit: 60,  windowSeconds: 60 }],
   "post-credit-note":        [{ scope: "user", limit: 120, windowSeconds: 60 }],
   "post-payment-received":   [{ scope: "user", limit: 120, windowSeconds: 60 }],
   "ar-write-off":            [{ scope: "user", limit: 120, windowSeconds: 60 }],

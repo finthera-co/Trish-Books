@@ -10,26 +10,16 @@ import TenantThemeSync from "@/hooks/useTenantTheme";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import TenantRoute from "@/components/TenantRoute";
 import SuperAdminRoute from "@/components/SuperAdminRoute";
-import EmployeeRoute from "@/components/EmployeeRoute";
-import EmployeeLayout from "./components/layout/EmployeeLayout";
-import EmployeeDashboard from "./pages/employee/EmployeeDashboard";
-import MyAttendance from "./pages/employee/MyAttendance";
-import FieldCheckIn from "./pages/employee/FieldCheckIn";
-import MySalarySlips from "./pages/employee/MySalarySlips";
-import ApplyLeave from "./pages/employee/ApplyLeave";
-import LeaveHistory from "./pages/employee/LeaveHistory";
-import MyProfile from "./pages/employee/MyProfile";
-import MyNotifications from "./pages/employee/MyNotifications";
 import AppLayout from "./components/layout/AppLayout";
 import ModuleLayout from "./components/layout/ModuleLayout";
-import { MODULE_CONFIGS } from "./config/modules";
+import { MODULE_CONFIGS, STANDALONE_PAGES } from "./config/modules";
 import ModuleDashboard from "./pages/ModuleDashboard";
 
 // Pages
 import Home from "./pages/Home";
 import DashboardOverview from "./pages/DashboardOverview";
 import Notifications from "./pages/Notifications";
-import ShellPreview from "./pages/ShellPreview";
+import Profile from "./pages/Profile";
 import Landing from "./pages/Landing";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
@@ -52,6 +42,8 @@ import SuspenseClearing from "./pages/SuspenseClearing";
 import HeldRows from "./pages/HeldRows";
 import BankImportRules from "./pages/BankImportRules";
 import PaymentVouchers from "./pages/PaymentVouchers";
+import WriteCheck from "./pages/WriteCheck";
+import RecurringChecks from "./pages/RecurringChecks";
 import PettyCash from "./pages/PettyCash";
 import PettyCashVoucherForm from "./pages/PettyCashVoucherForm";
 import PettyCashVoucherDetail from "./pages/PettyCashVoucherDetail";
@@ -75,19 +67,6 @@ import ProductDetail from "./pages/ProductDetail";
 import TaxCenter from "./pages/TaxCenter";
 import TaxSettings from "./pages/TaxSettings";
 import Expenses from "./pages/Expenses";
-import Payroll from "./pages/Payroll";
-import PayrollGLMapping from "./pages/PayrollGLMapping";
-import PayrollLiabilities from "./pages/PayrollLiabilities";
-import Gratuity from "./pages/Gratuity";
-import Loans from "./pages/Loans";
-import RecurringPay from "./pages/RecurringPay";
-import Employees from "./pages/Employees";
-import AttendanceRegister from "./pages/AttendanceRegister";
-import FieldVisits from "./pages/FieldVisits";
-import WorkforceDashboard from "./pages/WorkforceDashboard";
-import AttendanceImport from "./pages/AttendanceImport";
-import BiometricLinking from "./pages/BiometricLinking";
-import Leave from "./pages/Leave";
 import Reports from "./pages/Reports";
 import Budgets from "./pages/Budgets";
 import BudgetVsActual from "./pages/BudgetVsActual";
@@ -112,6 +91,7 @@ import AnomalyDashboard from "./pages/AnomalyDashboard";
 
 import ForecastDashboard from "./pages/ForecastDashboard";
 import FinancialAnalyst from "./pages/FinancialAnalyst";
+import BookkeepingAgent from "./pages/BookkeepingAgent";
 import AccountReport from "./pages/AccountReport";
 import GLVerification from "./pages/GLVerification";
 import CustomersPage from "./pages/CustomersPage";
@@ -162,34 +142,23 @@ const App = () => (
             <Route element={<ProtectedRoute />}>
               <Route path="/onboarding" element={<Onboarding />} />
 
-              {/* ═══════════════════════════════════════════════════
-                  EMPLOYEE SELF-SERVICE PORTAL — own dashboard only
-                  ═══════════════════════════════════════════════════ */}
-              <Route element={<EmployeeRoute />}>
-                <Route element={<EmployeeLayout />}>
-                  <Route path="/me" element={<EmployeeDashboard />} />
-                  <Route path="/me/attendance" element={<MyAttendance />} />
-                  <Route path="/me/field" element={<FieldCheckIn />} />
-                  <Route path="/me/payslips" element={<MySalarySlips />} />
-                  <Route path="/me/leave/apply" element={<ApplyLeave />} />
-                  <Route path="/me/leave" element={<LeaveHistory />} />
-                  <Route path="/me/profile" element={<MyProfile />} />
-                  <Route path="/me/notifications" element={<MyNotifications />} />
-                </Route>
-              </Route>
-
               <Route element={<AppLayout />}>
                 {/* Home — navigation landing page, role-aware redirect */}
                 <Route path="/home" element={<Home />} />
 
-                {/* Dashboard — stats, KPIs, charts, moved off the home page */}
-                <Route path="/dashboard" element={<DashboardOverview />} />
-
-                {/* Notifications feed (all alerts) — available to any signed-in user */}
-                <Route path="/notifications" element={<Notifications />} />
-
-                {/* Navigation shell v2 preview + toggle */}
-                <Route path="/preview/shell" element={<ShellPreview />} />
+                {/* Workspace-level pages: no module of their own, but they get
+                    the same breadcrumb bar, padding, scroll container and
+                    minimize/close chrome as every module page. Outside
+                    TenantRoute — Super Admin reaches profile and notifications
+                    too. */}
+                <Route element={<ModuleLayout config={STANDALONE_PAGES} />}>
+                  {/* Stats, KPIs, charts — moved off the home page */}
+                  <Route path="/dashboard" element={<DashboardOverview />} />
+                  {/* Notifications feed (all alerts) */}
+                  <Route path="/notifications" element={<Notifications />} />
+                  {/* Own account: name, email, password, 2FA */}
+                  <Route path="/profile" element={<Profile />} />
+                </Route>
 
                 {/* ═══════════════════════════════════════════════════
                     SUPER ADMIN ONLY — Control Plane
@@ -213,12 +182,19 @@ const App = () => (
                     TENANT USERS ONLY — Business Modules
                     ═══════════════════════════════════════════════════ */}
                 <Route element={<TenantRoute />}>
+                  {/* Write Checks — full-page, no ModuleLayout: the page provides
+                      its own chrome (back button, title, hero amount) per the
+                      QBO-parity check form design. */}
+                  <Route path="/checks/new" element={<WriteCheck />} />
+                  <Route path="/checks/:id" element={<WriteCheck />} />
+
                   {/* Accounting module */}
                   <Route element={<ModuleLayout config={MODULE_CONFIGS.accounting} />}>
                     <Route path="/accounting" element={<ModuleDashboard config={MODULE_CONFIGS.accounting} />} />
                     <Route path="/accounting/accounts" element={<ChartOfAccounts />} />
                     <Route path="/accounting/accounts/:id/report" element={<AccountReport />} />
                     <Route path="/accounting/journals" element={<JournalEntries />} />
+                    <Route path="/accounting/bookkeeper" element={<BookkeepingAgent />} />
                     <Route path="/accounting/journals/:id" element={<JournalEntryView />} />
                     <Route path="/accounting/journals/:id/edit" element={<JournalEntryEdit />} />
                     <Route path="/accounting/ledger" element={<Ledger />} />
@@ -252,6 +228,7 @@ const App = () => (
                     <Route path="/banking/held-rows" element={<HeldRows />} />
                     <Route path="/banking/import-rules" element={<BankImportRules />} />
                     <Route path="/banking/write-checks" element={<PaymentVouchers />} />
+                    <Route path="/banking/recurring-checks" element={<RecurringChecks />} />
                     <Route path="/banking/payment-vouchers" element={<Navigate to="/banking/write-checks" replace />} />
                     <Route path="/banking/petty-cash" element={<PettyCash />} />
                     <Route path="/banking/petty-cash/voucher/new" element={<PettyCashVoucherForm />} />
@@ -296,22 +273,10 @@ const App = () => (
                     <Route path="/expenses/tracker" element={<Expenses />} />
                   </Route>
 
-                  {/* Payroll module */}
-                  <Route element={<ModuleLayout config={MODULE_CONFIGS.payroll} />}>
-                    <Route path="/payroll" element={<ModuleDashboard config={MODULE_CONFIGS.payroll} />} />
-                    <Route path="/payroll/dashboard" element={<WorkforceDashboard />} />
-                    <Route path="/payroll/runs" element={<Payroll />} />
-                    <Route path="/payroll/employees" element={<Employees />} />
-                    <Route path="/payroll/attendance" element={<AttendanceRegister />} />
-                    <Route path="/payroll/field-visits" element={<FieldVisits />} />
-                    <Route path="/payroll/attendance-import" element={<AttendanceImport />} />
-                    <Route path="/payroll/biometric-linking" element={<BiometricLinking />} />
-                    <Route path="/payroll/leave" element={<Leave />} />
-                    <Route path="/payroll/liabilities" element={<PayrollLiabilities />} />
-                    <Route path="/payroll/gratuity" element={<Gratuity />} />
-                    <Route path="/payroll/loans" element={<Loans />} />
-                    <Route path="/payroll/recurring" element={<RecurringPay />} />
-                  </Route>
+                  {/* Tax Center used to live at /tax, which sits under no
+                      module basePath — the sidebar vanished on arrival. Kept as
+                      a redirect so old links and bookmarks still land. */}
+                  <Route path="/tax" element={<Navigate to="/reports/tax" replace />} />
 
                   {/* Reports module */}
                   <Route element={<ModuleLayout config={MODULE_CONFIGS.reports} />}>
@@ -323,7 +288,7 @@ const App = () => (
                     <Route path="/reports/analyst" element={<FinancialAnalyst />} />
                     <Route path="/reports/anomalies" element={<AnomalyDashboard />} />
                     <Route path="/reports/forecasting" element={<ForecastDashboard />} />
-                    <Route path="/tax" element={<TaxCenter />} />
+                    <Route path="/reports/tax" element={<TaxCenter />} />
                   </Route>
 
                   {/* Fixed Assets module */}
@@ -346,13 +311,18 @@ const App = () => (
                     <Route path="/settings/account-mapping" element={<AccountMapping />} />
                     <Route path="/settings/classes-locations" element={<ClassLocationSettings />} />
                     <Route path="/settings/posting-profiles" element={<PostingProfiles />} />
-                    <Route path="/settings/payroll-gl-mapping" element={<PayrollGLMapping />} />
                     <Route path="/settings/tax" element={<TaxSettings />} />
                   </Route>
                 </Route>
               </Route>
             </Route>
             {/* Any unknown URL falls back to the public homepage */}
+            {/* Payroll & HR and the /me employee portal were removed. Old
+                links (stored notifications, bookmarks, emails) go home
+                instead of falling through to the public landing page. */}
+            <Route path="/payroll/*" element={<Navigate to="/home" replace />} />
+            <Route path="/me/*" element={<Navigate to="/home" replace />} />
+            <Route path="/settings/payroll-gl-mapping" element={<Navigate to="/settings/account-mapping" replace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           </ErrorBoundary>

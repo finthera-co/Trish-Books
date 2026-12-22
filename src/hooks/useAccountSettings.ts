@@ -108,11 +108,25 @@ export function useAccountSettingsCompleteness() {
           p_tenant_id: appUser.tenant_id,
         });
       if (error) throw error;
-      return data as AccountSettingsCompleteness | null;
+      const result = data as AccountSettingsCompleteness | null;
+      if (!result) return null;
+      // The payroll module was removed from the app, but the RPC still lists
+      // its two fallback accounts as recommended. Drop them so the banner
+      // doesn't ask for accounts no screen can set.
+      const recommended_missing = (result.recommended_missing ?? []).filter(
+        (f) => !PAYROLL_SETTING_KEYS.includes(f),
+      );
+      return {
+        ...result,
+        recommended_missing,
+        fully_complete: result.critical_complete && recommended_missing.length === 0,
+      };
     },
     enabled: !!appUser?.tenant_id,
   });
 }
+
+const PAYROLL_SETTING_KEYS = ["wages_expense_account_id", "payroll_clearing_account_id"];
 
 // ─── useUpsertAccountSettings ─────────────────────────────────────────────────
 
@@ -152,7 +166,10 @@ export function usePostInvoice() {
       action,
     }: {
       invoice_id: string;
-      action: "post" | "void";
+      // "unpost" reverses a posted invoice's GL and drops it back to draft so
+      // it can be edited and re-posted; the server refuses it once anything
+      // (payment, allocation, credit note) is attached.
+      action: "post" | "void" | "unpost";
     }) => {
       const data = await invokeEdgeFunction<{ ok?: boolean; error?: string }>(
         "post-invoice",

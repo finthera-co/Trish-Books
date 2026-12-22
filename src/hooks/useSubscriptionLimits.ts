@@ -28,8 +28,6 @@ const PATH_TO_MODULE: Record<string, string> = {
   "/banking/reconciliation": "accounts",
   "/banking/write-checks": "expenses",
   "/reports/budgets": "budgeting",
-  "/payroll/runs": "payroll",
-  "/payroll/employees": "payroll",
   "/reports/financial": "reports",
   "/admin/audit-logs": "audit",
   "/reports/exports": "reports",
@@ -45,7 +43,6 @@ const ALWAYS_ALLOWED_PATHS = [
   "/admin/users",
   "/admin/subscriptions",
   "/admin/settings",
-  "/payroll/employees",
 ];
 
 export function useSubscriptionLimits(): PlanLimits {

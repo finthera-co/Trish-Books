@@ -547,15 +547,26 @@ export function useClearSuspense() {
       target_account_id: string;
       note?: string;
       teach_variant?: string;
+      /** Narration for the reclassified journal line itself. */
+      memo?: string;
     }) => {
       const { data, error } = await (supabase as any).rpc("clear_suspense_lines", {
         p_line_ids: params.line_ids,
         p_target_account_id: params.target_account_id,
         p_note: params.note ?? null,
         p_teach_variant: params.teach_variant ?? null,
+        p_memo: params.memo ?? null,
       });
       if (error) throw new Error(error.message);
-      return data as { cleared: number; taught: boolean; taught_category: string | null };
+      return data as {
+        cleared: number;
+        /** Lines reclassified by re-pointing the original entry (open period). */
+        in_place: number;
+        /** Lines that got a separate reclassification entry (closed period). */
+        reclassified: number;
+        taught: boolean;
+        taught_category: string | null;
+      };
     },
     onSuccess: (data) => {
       qc.invalidateQueries({ queryKey: ["suspense_lines"] });
@@ -563,9 +574,62 @@ export function useClearSuspense() {
       qc.invalidateQueries({ queryKey: ["journal_entries"] });
       qc.invalidateQueries({ queryKey: ["period_account_movements"] });
       qc.invalidateQueries({ queryKey: ["bank_category_account_map"] });
+      // Clearing now rewrites the original entry's coding, so the statements
+      // built from it move too.
+      qc.invalidateQueries({ queryKey: ["trial_balance"] });
+      qc.invalidateQueries({ queryKey: ["balance_sheet"] });
       toast.success(
         `Cleared ${data?.cleared ?? 0} item(s) from Suspense` +
+          ((data?.reclassified ?? 0) > 0
+            ? ` · ${data.reclassified} posted as a dated reclassification (closed period)`
+            : "") +
           (data?.taught ? " · engine will resolve this variant automatically next time" : "")
+      );
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+/** Split ONE suspense line across several final accounts.
+ *
+ * The single-account path sends a whole line to one ledger; a lump-sum
+ * statement line often belongs to two or three. The RPC posts one reclass
+ * journal with a leg per account, and refuses anything that does not add up to
+ * the line to the cent — a part-allocated line would be marked cleared while
+ * money was still sitting in Suspense. */
+export function useSplitSuspenseLine() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: {
+      line_id: string;
+      allocations: { account_id: string; amount: number; memo?: string | null }[];
+      note?: string;
+    }) => {
+      const { data, error } = await (supabase as any).rpc("split_suspense_line", {
+        p_line_id: params.line_id,
+        p_allocations: params.allocations,
+        p_note: params.note ?? null,
+      });
+      if (error) throw new Error(error.message);
+      return data as {
+        cleared: number;
+        splits: number;
+        /** in_place = original entry re-coded; reclass = separate entry posted. */
+        mode: "in_place" | "reclass";
+        journal_entry_id: string;
+        amount: number;
+      };
+    },
+    onSuccess: (data) => {
+      qc.invalidateQueries({ queryKey: ["suspense_lines"] });
+      qc.invalidateQueries({ queryKey: ["suspense_cleared_stats"] });
+      qc.invalidateQueries({ queryKey: ["journal_entries"] });
+      qc.invalidateQueries({ queryKey: ["period_account_movements"] });
+      qc.invalidateQueries({ queryKey: ["trial_balance"] });
+      qc.invalidateQueries({ queryKey: ["balance_sheet"] });
+      toast.success(
+        `Split across ${data?.splits ?? 0} account(s) and cleared from Suspense` +
+          (data?.mode === "reclass" ? " · posted as a dated reclassification (closed period)" : "")
       );
     },
     onError: (e: Error) => toast.error(e.message),
@@ -630,7 +694,11 @@ export function useSuspenseClearedStats() {
         const { data, error } = await (supabase as any)
           .from("bank_statement_lines")
           .select("id, debit, credit, bank_statement_batches(bank_account_id)")
-          .not("reclass_journal_entry_id", "is", null)
+          // Cleared-ness lives on its own column: an in-place clearing re-points
+          // the original entry's suspense leg and never creates a reclass entry,
+          // so reclass_journal_entry_id stays NULL for all but the closed-period
+          // fallback. Keyed off that column this counter would read near zero.
+          .not("suspense_cleared_at", "is", null)
           .range(from, from + PAGE - 1);
         if (error) throw error;
         const rows = (data ?? []) as any[];

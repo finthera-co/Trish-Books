@@ -1,9 +1,11 @@
 import { Navigate, Outlet } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
+import NoWorkspaceAccess from "@/components/NoWorkspaceAccess";
 
 /**
  * Blocks Super Admin from accessing tenant business modules (control-plane only)
- * and self-service Employees from the admin app (they live under /me).
+ * and Employee-role logins, which have no app access since the employee
+ * portal was removed.
  */
 export default function TenantRoute() {
   const { isSuperAdmin, isEmployee, loading, appUser } = useAuth();
@@ -15,7 +17,7 @@ export default function TenantRoute() {
   }
 
   if (isEmployee) {
-    return <Navigate to="/me" replace />;
+    return <NoWorkspaceAccess />;
   }
 
   return <Outlet />;

@@ -198,7 +198,7 @@ function dateInPeriod(isoDate: string, month: number, year: number): boolean {
  * when the account is unusable, or null when it is fine to post to. */
 function gateAccount(accountId: string, ctx: ResolutionContext): Resolution | null {
   const acct = ctx.accounts.get(accountId);
-  if (!acct || !acct.isActive || !acct.isPostable) {
+  if (!acct || !acct.isActive) {
     return suspense("inactive_account_mapping");
   }
   return null;

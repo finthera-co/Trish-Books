@@ -19,6 +19,7 @@ import {
 } from "../_shared/taxEngine.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { clientIp, enforceRateLimit } from "../_shared/rate-limit.ts";
+import { discardReversal, markReversed } from "../_shared/journalVoid.ts";
 
 const EPSILON = 0.005;
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -120,6 +121,7 @@ Deno.serve(async (req) => {
         .eq("source_type", "credit_note")
         .eq("source_id", credit_note_id)
         .neq("status", "voided")
+        .is("reversed_by", null)
         .maybeSingle();
       if (!origJE) return json({ ok: false, error: "Original journal not found" }, 200);
 
@@ -127,11 +129,6 @@ Deno.serve(async (req) => {
         .from("journal_lines")
         .select("account_id, debit, credit, customer_id")
         .eq("journal_entry_id", origJE.id);
-
-      await admin
-        .from("journal_entries")
-        .update({ status: "voided", voided_at: new Date().toISOString(), voided_by: appUser.id })
-        .eq("id", origJE.id);
 
       const { data: revJE, error: revErr } = await admin
         .from("journal_entries")
@@ -150,9 +147,11 @@ Deno.serve(async (req) => {
         })
         .select()
         .single();
-      if (revErr) return json({ ok: false, error: `Reversal failed: ${revErr.message}` }, 200);
+      if (revErr) {
+        return json({ ok: false, error: `Reversal failed: ${revErr.message}. The credit note was not voided.` }, 200);
+      }
 
-      await admin.from("journal_lines").insert(
+      const { error: revLinesErr } = await admin.from("journal_lines").insert(
         (origLines || []).map((l: any) => ({
           journal_entry_id: revJE.id,
           account_id: l.account_id,
@@ -161,6 +160,16 @@ Deno.serve(async (req) => {
           customer_id: l.customer_id || null,
         })),
       );
+      if (revLinesErr) {
+        await discardReversal(admin, revJE.id);
+        return json({ ok: false, error: `Reversal lines failed: ${revLinesErr.message}. The credit note was not voided.` }, 200);
+      }
+      // Link the original to its reversal; it stays posted and counted.
+      const markErr = await markReversed(admin, origJE.id, revJE.id);
+      if (markErr) {
+        await discardReversal(admin, revJE.id);
+        return json({ ok: false, error: markErr }, 200);
+      }
 
       // Tax sub-ledger: mirror the (negative) CN rows back to positive.
       await admin.rpc("reverse_tax_transactions", {
@@ -380,6 +389,13 @@ Deno.serve(async (req) => {
         if (c.tax_type === "VAT" && !taxProfile?.is_vat_registered) {
           errors.push(`Cannot credit ${c.code}: tenant is not VAT-registered (Settings → Tax Configuration)`);
         }
+        // VAT can only be adjusted from the day registration took effect.
+        if (c.tax_type === "VAT" && taxProfile?.vat_registered_from && creditDate < taxProfile.vat_registered_from) {
+          errors.push(
+            `Cannot credit ${c.code}: the credit date ${creditDate} is before VAT registration took effect ` +
+            `(${taxProfile.vat_registered_from}).`,
+          );
+        }
         if (c.tax_type === "SSCL" && !taxProfile?.is_sscl_liable) {
           errors.push(`Cannot credit ${c.code}: tenant is not SSCL-liable (Settings → Tax Configuration)`);
         }
@@ -492,6 +508,51 @@ Deno.serve(async (req) => {
           }
         }
       }
+
+      // VAT per rate on the linked invoice may not go below zero: the credit
+      // notes against it (this one included) can't reverse more VAT at a rate
+      // than the invoice charged at that rate. The VAT credit note document
+      // states VAT per rate, so an over-credit would be unprintable.
+      if (errors.length === 0 && cn.invoice_id && taxTxnRows.length > 0) {
+        const isVat = (codeId: string) => (codeById.get(codeId) as any)?.tax_type === "VAT";
+        const key = (r: unknown) => (Math.round((Number(r) || 0) * 10000) / 10000).toFixed(4);
+        const left = new Map<string, number>();
+        const add = (rate: unknown, amt: unknown) => left.set(key(rate), round2((left.get(key(rate)) || 0) + (Number(amt) || 0)));
+
+        const { data: siblings } = await admin
+          .from("ar_credit_notes")
+          .select("id")
+          .eq("tenant_id", appUser.tenant_id)
+          .eq("invoice_id", cn.invoice_id)
+          .eq("status", "posted")
+          .neq("id", credit_note_id);
+        const sourceIds = [cn.invoice_id, ...(siblings || []).map((s: any) => s.id)];
+        const { data: priorRows } = await admin
+          .from("tax_transactions")
+          .select("source_type, tax_amount, rate_applied, tax_codes(tax_type)")
+          .eq("tenant_id", appUser.tenant_id)
+          .in("source_type", ["invoice", "credit_note"])
+          .in("source_id", sourceIds)
+          .eq("direction", "output")
+          .eq("is_reversed", false)
+          .is("reversal_of_id", null);
+        for (const t of priorRows || []) {
+          if ((t as any).tax_codes?.tax_type === "VAT") add((t as any).rate_applied, (t as any).tax_amount);
+        }
+        for (const t of taxTxnRows) {
+          if (isVat(t.tax_code_id)) add(t.rate_applied, t.tax_amount);
+        }
+        // A pre-tax-engine invoice has no ledger rows to compare against.
+        const invoiceHasLedger = (priorRows || []).some((t: any) => t.source_type === "invoice");
+        for (const [rate, amt] of invoiceHasLedger ? left : []) {
+          if (amt < -0.05) {
+            errors.push(
+              `This credit note would reverse ${(-amt).toFixed(2)} more VAT at ${Number(rate)}% than the linked invoice ` +
+              `charged at that rate (after earlier credit notes). Reduce the credit or correct the tax code.`,
+            );
+          }
+        }
+      }
     } else if (hasLines) {
       // Untaxed lines: server-side total check still applies.
       let sum = 0;
@@ -548,6 +609,7 @@ Deno.serve(async (req) => {
       .eq("source_type", "credit_note")
       .eq("source_id", credit_note_id)
       .neq("status", "voided")
+      .is("reversed_by", null)
       .maybeSingle();
     if (existingJE) {
       await admin.from("ar_credit_notes").update({ status: "posted" }).eq("id", credit_note_id);

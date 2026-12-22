@@ -15,6 +15,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { clientIp, enforceRateLimit } from "../_shared/rate-limit.ts";
+import { discardReversal, markReversed } from "../_shared/journalVoid.ts";
 import { assertTenantAccounts } from "../_shared/validate.ts";
 
 const EPSILON = 0.005;
@@ -124,18 +125,13 @@ Deno.serve(async (req) => {
         }
       }
 
-      // Reversal JE (swap Dr/Cr), original marked voided — same convention as
-      // the invoice void flow so reports treat both identically.
+      // Reversal JE (swap Dr/Cr); the original stays posted and is linked via
+      // reversed_by — same reversal model as the invoice void flow.
       const { data: origLines } = await admin
         .from("journal_lines")
         .select("account_id, debit, credit, customer_id")
         .eq("journal_entry_id", pmt.journal_entry_id);
       if (!origLines?.length) return json({ ok: false, error: "Original journal lines not found" }, 200);
-
-      await admin
-        .from("journal_entries")
-        .update({ status: "voided", voided_at: new Date().toISOString(), voided_by: appUser.id })
-        .eq("id", pmt.journal_entry_id);
 
       const label = pmt.payment_number || pmt.reference || pmt.id;
       const { data: revJE, error: revErr } = await admin
@@ -155,9 +151,11 @@ Deno.serve(async (req) => {
         })
         .select()
         .single();
-      if (revErr) return json({ ok: false, error: `Reversal failed: ${revErr.message}` }, 200);
+      if (revErr) {
+        return json({ ok: false, error: `Reversal failed: ${revErr.message}. The receipt was not voided.` }, 200);
+      }
 
-      await admin.from("journal_lines").insert(
+      const { error: revLinesErr } = await admin.from("journal_lines").insert(
         origLines.map((l: any) => ({
           journal_entry_id: revJE.id,
           account_id: l.account_id,
@@ -166,6 +164,16 @@ Deno.serve(async (req) => {
           customer_id: l.customer_id || null,
         })),
       );
+      if (revLinesErr) {
+        await discardReversal(admin, revJE.id);
+        return json({ ok: false, error: `Reversal lines failed: ${revLinesErr.message}. The receipt was not voided.` }, 200);
+      }
+      // Link the original to its reversal; it stays posted and counted.
+      const markErr = await markReversed(admin, pmt.journal_entry_id, revJE.id);
+      if (markErr) {
+        await discardReversal(admin, revJE.id);
+        return json({ ok: false, error: markErr }, 200);
+      }
 
       // Restore each settled invoice's outstanding via the reversal trigger.
       const { data: allocs } = await admin

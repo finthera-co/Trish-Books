@@ -58,16 +58,57 @@ export const prettyTerms = (t?: string | null) =>
   t ? t.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase()) : "";
 
 /**
+ * The product name and the line description as the lines to print, dropping
+ * whichever one restates the other.
+ *
+ * A description is very often the product name wrapped in a qualifier
+ * ("Accountancy Charges" / "Monthly Accountancy Charges August 2026"), and
+ * printing both stacks the same words twice on the document. Only the longer
+ * of the two is kept when it spells the other out in full at word boundaries,
+ * wherever inside it those words fall — an unrelated description still prints
+ * under its product name.
+ */
+export function itemCellLines(name: string, desc: string): string[] {
+  const n = String(name ?? "").trim();
+  const d = String(desc ?? "").trim();
+  if (!n) return d ? [d] : [];
+  if (!d) return [n];
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ");
+  const nn = norm(n);
+  const nd = norm(d);
+  if (nn === nd) return [d];
+  if (restates(nd, nn)) return [d];
+  if (restates(nn, nd)) return [n];
+  return [n, d];
+}
+
+/** Whitespace or punctuation — what has to sit on each side of the shared words. */
+const WORD_EDGE = /[\s\-–—:,;./()\[\]|&+]/;
+
+/**
+ * `long` contains all of `short` as whole words. The match must be fenced by a
+ * separator (or the string's edge) on both sides, so "Pen" is not read as part
+ * of "Pencil Set".
+ */
+function restates(long: string, short: string): boolean {
+  if (short.length >= long.length) return false;
+  for (let i = long.indexOf(short); i !== -1; i = long.indexOf(short, i + 1)) {
+    const before = i === 0 ? "" : long[i - 1];
+    const after = i + short.length >= long.length ? "" : long[i + short.length];
+    if ((!before || WORD_EDGE.test(before)) && (!after || WORD_EDGE.test(after))) return true;
+  }
+  return false;
+}
+
+/**
  * Compose the product/description cell for a line-items table. Never falls
  * back to the line's GL account name — a chart-of-accounts label (e.g. "Sales
  * Revenue") is an internal posting detail and must not appear on a
  * customer-facing document, even for a manually-mapped line with no product.
  */
 export function buildItemCell(it: any): string {
-  const name = it.products?.name || "";
-  const desc = it.description || "";
-  if (name && desc && name !== desc) return `${name}\n${desc}`;
-  return name || desc || "—";
+  const lines = itemCellLines(it.products?.name || "", it.description || "");
+  return lines.length ? lines.join("\n") : "—";
 }
 
 /**

@@ -1,143 +1,384 @@
-import { useNavigate, useLocation } from "react-router-dom";
-import { Home, Lock } from "lucide-react";
+import { forwardRef, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { LayoutDashboard, PanelLeftOpen, Bookmark, BarChart3, Settings, HelpCircle, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useAuth } from "@/contexts/AuthContext";
-import { useSubscriptionLimits } from "@/hooks/useSubscriptionLimits";
 import { MODULE_CONFIGS } from "@/config/modules";
-import type { ModuleConfig } from "@/components/layout/ModuleLayout";
+import { matchNavItem, allNavItems } from "@/lib/navMatch";
+import { useNavStore } from "@/stores/useNavStore";
+import { useSubscriptionLimits } from "@/hooks/useSubscriptionLimits";
+import AppsSidebar from "./AppsSidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-/**
- * Persistent module rail.
- *
- * The old shell could only reach another module by going back to /home and
- * picking a card — three clicks and a full loss of context. The rail keeps
- * every module one click away from anywhere in the app.
- */
+/** Modules that always have their own button on the rail. */
+const FIXED_RAIL_MODULES = new Set(["reports", "tenantAdmin"]);
 
-/** Order modules appear in the rail (tenant users). */
-const TENANT_RAIL_ORDER = [
-  "accounting",
-  "banking",
-  "sales",
-  "expenses",
-  "payroll",
-  "assets",
-  "reports",
-  "tenantAdmin",
-] as const;
-
-export function railModulesFor(isSuperAdmin: boolean): ModuleConfig[] {
-  if (isSuperAdmin) return [MODULE_CONFIGS.superadmin];
-  return TENANT_RAIL_ORDER.map((id) => MODULE_CONFIGS[id]).filter(Boolean);
-}
-
-interface NavRailProps {
-  /** id of the module currently being viewed, if any */
-  activeModuleId?: string;
-}
-
-export default function NavRail({ activeModuleId }: NavRailProps) {
+export default function NavRail() {
   const navigate = useNavigate();
-  const location = useLocation();
-  const { isSuperAdmin } = useAuth();
-  const { isModuleAllowed, planName } = useSubscriptionLimits();
+  const activeModule = useNavStore((s) => s.activeModule);
+  const setActiveModule = useNavStore((s) => s.setActiveModule);
+  const pinnedModules = useNavStore((s) => s.pinnedModules);
+  const { isModuleAllowed } = useSubscriptionLimits();
 
-  const modules = railModulesFor(isSuperAdmin);
-  const onHome = location.pathname === "/home";
+  const pinned = pinnedModules
+    .map((id) => MODULE_CONFIGS[id])
+    .filter((m): m is NonNullable<typeof m> => !!m && isModuleAllowed(m.basePath));
 
   return (
     <nav
-      aria-label="Modules"
-      className="hidden md:flex w-14 shrink-0 flex-col items-center gap-1 border-r py-3 print:hidden"
-      style={{
-        backgroundColor: "hsl(var(--nav-rail))",
-        borderColor: "hsl(var(--nav-border))",
-      }}
+      aria-label="Primary"
+      className="w-14 shrink-0 bg-sidebar border-r border-sidebar-border flex flex-col items-center pt-5 pb-2 gap-1"
     >
       <RailButton
+        icon={LayoutDashboard}
         label="Home"
-        icon={Home}
-        active={onHome}
-        onClick={() => navigate("/home")}
+        active={activeModule === null}
+        onClick={() => {
+          setActiveModule(null);
+          navigate("/home");
+        }}
       />
 
-      <div
-        className="my-2 h-px w-6 shrink-0"
-        style={{ backgroundColor: "hsl(var(--nav-border))" }}
+      <RailModuleNav />
+
+      <RailBookmarks />
+
+      {pinned.some((m) => !FIXED_RAIL_MODULES.has(m.id)) && (
+        <div className="w-6 h-px bg-sidebar-border mx-auto my-1" />
+      )}
+      {pinned.filter((m) => !FIXED_RAIL_MODULES.has(m.id)).map((mod) => (
+        <RailButton
+          key={mod.id}
+          icon={mod.icon}
+          label={mod.label}
+          active={activeModule === mod.id}
+          onClick={() => {
+            setActiveModule(mod.id);
+            navigate(mod.basePath);
+          }}
+        />
+      ))}
+
+      <RailButton
+        icon={BarChart3}
+        label="Reports"
+        active={activeModule === "reports"}
+        onClick={() => {
+          setActiveModule("reports");
+          navigate("/reports");
+        }}
       />
 
-      <div className="flex flex-1 flex-col items-center gap-1 overflow-y-auto">
-        {modules.map((mod) => {
-          const allowed = isModuleAllowed(mod.basePath);
-          return (
-            <RailButton
-              key={mod.id}
-              label={mod.label}
-              icon={mod.icon}
-              active={activeModuleId === mod.id}
-              locked={!allowed}
-              lockedHint={`Upgrade from ${planName ?? "your plan"} to access`}
-              onClick={() => navigate(mod.basePath)}
-            />
-          );
-        })}
+      <div className="w-6 h-px bg-sidebar-border mx-auto my-1" />
+
+      <div className="mt-auto flex flex-col items-center gap-1">
+        <RailButton
+          icon={Settings}
+          label="Settings"
+          active={activeModule === "tenantAdmin"}
+          onClick={() => {
+            setActiveModule("tenantAdmin");
+            navigate("/settings");
+          }}
+        />
+        <RailButton icon={HelpCircle} label="Help" onClick={() => window.open("https://help.trishbooks.com", "_blank")} />
       </div>
     </nav>
   );
 }
 
 interface RailButtonProps {
-  label: string;
   icon: React.ElementType;
+  label: string;
   active?: boolean;
-  locked?: boolean;
-  lockedHint?: string;
+  /** Set on the buttons that open a flyout, so the panel state is announced. */
+  expanded?: boolean;
   onClick: () => void;
 }
 
-function RailButton({ label, icon: Icon, active, locked, lockedHint, onClick }: RailButtonProps) {
+const RailButton = forwardRef<HTMLButtonElement, RailButtonProps>(function RailButton(
+  { icon: Icon, label, active, expanded, onClick },
+  ref,
+) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <button
+          ref={ref}
           type="button"
-          onClick={locked ? undefined : onClick}
+          onClick={onClick}
+          aria-label={label}
           aria-current={active ? "page" : undefined}
-          aria-disabled={locked || undefined}
+          aria-haspopup={expanded === undefined ? undefined : "menu"}
+          aria-expanded={expanded}
           className={cn(
-            "group relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors duration-150",
-            locked ? "cursor-not-allowed opacity-40" : "cursor-pointer",
-            !locked && !active && "hover:bg-[hsl(var(--nav-hover))]",
+            "w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-200 shrink-0",
+            "hover:bg-sidebar-accent",
+            active && "border-l-[3px] border-l-primary bg-sidebar-accent",
           )}
-          style={
-            active
-              ? {
-                  backgroundColor: "hsl(var(--nav-active-bg))",
-                  color: "hsl(var(--nav-active-fg))",
-                }
-              : { color: "hsl(var(--nav-fg))" }
-          }
         >
-          {/* accent marker on the rail edge — the only place colour is spent */}
-          {active && (
-            <span
-              className="absolute -left-3 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full"
-              style={{ backgroundColor: "hsl(var(--primary))" }}
-            />
-          )}
-          <Icon className="h-[18px] w-[18px]" />
-          {locked && (
-            <Lock
-              className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full p-[1px]"
-              style={{ backgroundColor: "hsl(var(--nav-rail))" }}
-            />
-          )}
+          <Icon className={cn("w-5 h-5 text-sidebar-foreground/70", active && "text-primary")} />
         </button>
       </TooltipTrigger>
-      <TooltipContent side="right" className="text-xs">
-        {locked ? lockedHint : label}
-      </TooltipContent>
+      <TooltipContent side="right">{label}</TooltipContent>
     </Tooltip>
+  );
+});
+
+interface RailFlyoutProps {
+  icon: React.ElementType;
+  label: string;
+  active?: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  panelClassName?: string;
+  children: React.ReactNode;
+}
+
+/**
+ * A rail button and the panel it opens. Click to toggle, Escape or an outside
+ * click to dismiss — deliberately NOT hover-to-open: these panels hold their
+ * own controls (pin a module, remove a bookmark), and one that disappears the
+ * moment the pointer slips off it makes those controls unusable. Hover-open
+ * also fought the click handler, since clicking while already hovered closed
+ * the panel and it could not reopen until the pointer left the rail entirely.
+ */
+function RailFlyout({ icon, label, active, open, setOpen, panelClassName, children }: RailFlyoutProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!containerRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, setOpen]);
+
+  return (
+    <div ref={containerRef} className="relative">
+      <RailButton ref={buttonRef} icon={icon} label={label} active={active} expanded={open} onClick={() => setOpen(!open)} />
+      {open && (
+        <div
+          className={cn(
+            "absolute left-14 top-0 z-50 bg-card border border-border rounded-xl shadow-xl",
+            panelClassName,
+          )}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Delay before a hover-opened panel closes, so the pointer can cross the gap. */
+const HOVER_CLOSE_DELAY_MS = 250;
+
+/**
+ * The active module's navigation (formerly a fixed sidebar column). Hovering
+ * the rail button opens it; moving off the button+panel closes it after a
+ * short grace period. Clicking the button (or ⌘B) opens it "sticky" — it then
+ * stays until an outside click, Escape, a second click or a navigation — which
+ * is the keyboard / touch route, since those have no hover.
+ */
+function RailModuleNav() {
+  const location = useLocation();
+  const activeModule = useNavStore((s) => s.activeModule);
+  const open = useNavStore((s) => s.moduleNavOpen);
+  const setOpen = useNavStore((s) => s.setModuleNavOpen);
+  const config = activeModule ? MODULE_CONFIGS[activeModule] : null;
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const closeTimer = useRef<number | null>(null);
+  const openedByHover = useRef(false);
+  const menuOpen = useRef(false);
+
+  const cancelClose = () => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  };
+
+  const close = () => {
+    cancelClose();
+    openedByHover.current = false;
+    menuOpen.current = false;
+    setOpen(false);
+  };
+
+  // Any navigation closes the panel.
+  useEffect(() => {
+    close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname, location.search]);
+
+  useEffect(() => cancelClose, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      // Clicks inside an item's portalled right-click menu are not "outside".
+      if (menuOpen.current) return;
+      if (!containerRef.current?.contains(e.target as Node)) close();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || menuOpen.current) return;
+      close();
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  if (!config) return null;
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative"
+      onMouseEnter={() => {
+        cancelClose();
+        if (!open) {
+          openedByHover.current = true;
+          setOpen(true);
+        }
+      }}
+      onMouseLeave={() => {
+        if (!openedByHover.current || menuOpen.current) return;
+        cancelClose();
+        closeTimer.current = window.setTimeout(close, HOVER_CLOSE_DELAY_MS);
+      }}
+    >
+      <RailButton
+        ref={buttonRef}
+        icon={PanelLeftOpen}
+        label={`${config.label} menu`}
+        expanded={open}
+        onClick={() => {
+          cancelClose();
+          if (open && !openedByHover.current) {
+            close();
+          } else {
+            // A click while hover-open pins it, so it survives the pointer leaving.
+            openedByHover.current = false;
+            setOpen(true);
+          }
+        }}
+      />
+      {open && (
+        // pl-3 is a transparent bridge between the button and the card, so the
+        // pointer never "leaves" while travelling across the rail's edge.
+        <div className="absolute left-full top-0 z-50 pl-3">
+          <div className="bg-card border border-border rounded-xl shadow-xl overflow-hidden">
+            <AppsSidebar
+              config={config}
+              onNavigate={close}
+              onMenuOpenChange={(isOpen) => {
+                menuOpen.current = isOpen;
+                if (isOpen) cancelClose();
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface BookmarkDisplay {
+  label: string;
+  icon: React.ElementType;
+}
+
+/**
+ * Resolves a bookmarked URL to a label + icon. matchNavItem handles the
+ * sidebar-item cases (exact, query-string, and detail routes under a list);
+ * a module root falls back to the module, and anything still unresolved to a
+ * label derived from the path — so a bookmark never silently vanishes.
+ */
+function resolveBookmark(path: string): BookmarkDisplay {
+  const item = matchNavItem(allNavItems(), path);
+  if (item) return { label: item.label, icon: item.icon };
+
+  const pathname = path.split("?")[0];
+  const mod = Object.values(MODULE_CONFIGS).find((m) => m.basePath === pathname);
+  if (mod) return { label: mod.label, icon: mod.icon };
+
+  const lastSegment = pathname.split("/").filter(Boolean).pop() ?? pathname;
+  const label = lastSegment.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+  return { label, icon: Bookmark };
+}
+
+function RailBookmarks() {
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const bookmarks = useNavStore((s) => s.bookmarks);
+  const removeBookmark = useNavStore((s) => s.removeBookmark);
+
+  const items = bookmarks.map((path) => ({ path, ...resolveBookmark(path) }));
+
+  return (
+    <RailFlyout
+      icon={Bookmark}
+      label="Bookmarks"
+      open={open}
+      setOpen={setOpen}
+      panelClassName="w-56 overflow-hidden"
+    >
+      <div className="max-h-[calc(100vh-8rem)] overflow-y-auto py-1.5">
+        {items.length === 0 ? (
+          <p className="px-3.5 py-6 text-xs text-muted-foreground text-center">
+            No bookmarks yet. Right-click any page to bookmark it.
+          </p>
+        ) : (
+          items.map(({ path, label, icon: Icon }) => (
+            <div
+              key={path}
+              className="flex items-center gap-2.5 px-3.5 py-2 text-sm text-foreground hover:bg-muted/60 group"
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+              <button
+                type="button"
+                onClick={() => {
+                  navigate(path);
+                  setOpen(false);
+                }}
+                className="truncate flex-1 text-left"
+              >
+                {label}
+              </button>
+              <button
+                type="button"
+                onClick={() => removeBookmark(path)}
+                aria-label={`Remove bookmark: ${label}`}
+                className="shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-destructive transition-opacity"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+      <div className="border-t border-border px-3.5 py-2">
+        <p className="text-[10px] text-muted-foreground">Tip: press Ctrl+D to bookmark the current page</p>
+      </div>
+    </RailFlyout>
   );
 }

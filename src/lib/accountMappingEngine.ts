@@ -321,27 +321,6 @@ export function canSetOpeningBalance(
   };
 }
 
-// ─── Validation: Can Delete Account ───────────────────────
-export function canDeleteAccount(
-  account: MappableAccount,
-  accountsMap: Map<string, MappableAccount>,
-  context?: { hasChildren?: boolean; hasTransactions?: boolean; hasSubledgerEntries?: boolean }
-): { allowed: boolean; reason?: string } {
-  if (account.is_system) {
-    return { allowed: false, reason: "System accounts cannot be deleted." };
-  }
-  if (context?.hasChildren) {
-    return { allowed: false, reason: "Account has sub-accounts. Remove them first." };
-  }
-  if (context?.hasTransactions) {
-    return { allowed: false, reason: "Account has posted transactions." };
-  }
-  if (context?.hasSubledgerEntries) {
-    return { allowed: false, reason: "Account has subledger entries." };
-  }
-  return { allowed: true };
-}
-
 // ─── Validation: Can Edit Account Type ────────────────────
 export function canEditAccountType(
   account: MappableAccount,

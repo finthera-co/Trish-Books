@@ -8,8 +8,6 @@ import {
   BASE_PLANS,
   CORE_LEDGER,
   PACK_GROUPS,
-  PAYROLL_CORE,
-  PAYROLL_ADDONS,
 } from "@/pages/Landing";
 
 /**
@@ -54,8 +52,6 @@ export default function PlanRequest() {
   );
 
   const [picked, setPicked] = useState<string[]>([]);
-  const [payrollTier, setPayrollTier] = useState<string>("");
-  const [payrollAddons, setPayrollAddons] = useState<string[]>([]);
 
   const [form, setForm] = useState({
     firstName: "",
@@ -89,31 +85,13 @@ export default function PlanRequest() {
     const rate = packDiscount(packList.length);
     const packsNet = Math.round(packsGross * (1 - rate));
 
-    const payrollRow = PAYROLL_CORE.find(([label]) => label === payrollTier);
-    // The 100+ band is per-employee, so it can't be totalled without a headcount.
-    const payrollPrice =
-      payrollRow && /^[\d,]+$/.test(payrollRow[1].replace(/\s/g, ""))
-        ? Number(payrollRow[1].replace(/[^\d]/g, ""))
-        : 0;
-
-    const addonRows = PAYROLL_ADDONS.filter(([label]) => payrollAddons.includes(label));
-    const addonsPrice = addonRows.reduce((s, [, price]) => {
-      const n = Number(String(price).replace(/[^\d]/g, ""));
-      return /employee/i.test(String(price)) ? s : s + n;
-    }, 0);
-
     return {
       packsGross,
       packsNet,
       rate,
-      payrollPrice,
-      addonsPrice,
-      monthly: plan.monthly + packsNet + payrollPrice + addonsPrice,
-      hasPerEmployee:
-        (payrollRow && /employee/i.test(payrollRow[1])) ||
-        addonRows.some(([, p]) => /employee/i.test(String(p))),
+      monthly: plan.monthly + packsNet,
     };
-  }, [allPacks, picked, payrollTier, payrollAddons, plan.monthly]);
+  }, [allPacks, picked, plan.monthly]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -131,9 +109,7 @@ export default function PlanRequest() {
       picked.length
         ? `Module packs (${picked.length}${totals.rate ? `, ${Math.round(totals.rate * 100)}% volume discount` : ""}): ${picked.join(", ")}`
         : "Module packs: none",
-      payrollTier ? `Payroll core: ${payrollTier}` : null,
-      payrollAddons.length ? `Payroll add-ons: ${payrollAddons.join(", ")}` : null,
-      `Estimated monthly: LKR ${lkr(totals.monthly)}${totals.hasPerEmployee ? " + per-employee items" : ""}`,
+      `Estimated monthly: LKR ${lkr(totals.monthly)}`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -277,46 +253,6 @@ export default function PlanRequest() {
             </section>
           ))}
 
-          <section className="pr-card">
-            <h2 className="pr-card-h">Payroll</h2>
-            <label className="pr-field">
-              <span>Payroll core — by headcount</span>
-              <select
-                value={payrollTier}
-                onChange={(e) => setPayrollTier(e.target.value)}
-                className="pr-input"
-              >
-                <option value="">Not needed</option>
-                {PAYROLL_CORE.map(([label, price]) => (
-                  <option key={label} value={label}>
-                    {label} — LKR {price}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <ul className="pr-picks pr-picks-2">
-              {PAYROLL_ADDONS.map(([label, price]) => {
-                const on = payrollAddons.includes(label);
-                return (
-                  <li key={label}>
-                    <label className={`pr-pick${on ? " is-on" : ""}`}>
-                      <input
-                        type="checkbox"
-                        checked={on}
-                        onChange={() => toggle(payrollAddons, setPayrollAddons, label)}
-                      />
-                      <span className="pr-pick-box" aria-hidden="true">
-                        {on && <Check className="w-3 h-3" strokeWidth={3} />}
-                      </span>
-                      <span className="pr-pick-label">{label}</span>
-                      <span className="pr-pick-price">LKR {price}</span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
         </div>
 
         {/* ── Summary + form ── */}
@@ -339,26 +275,11 @@ export default function PlanRequest() {
                   <dd>LKR {lkr(totals.packsNet)}</dd>
                 </div>
               )}
-              {totals.payrollPrice > 0 && (
-                <div>
-                  <dt>Payroll core</dt>
-                  <dd>LKR {lkr(totals.payrollPrice)}</dd>
-                </div>
-              )}
-              {totals.addonsPrice > 0 && (
-                <div>
-                  <dt>Payroll add-ons</dt>
-                  <dd>LKR {lkr(totals.addonsPrice)}</dd>
-                </div>
-              )}
             </dl>
             <div className="pr-sum-total">
               <span>Estimated monthly</span>
               <strong>LKR {lkr(totals.monthly)}</strong>
             </div>
-            {totals.hasPerEmployee && (
-              <p className="pr-sum-fine">Plus per-employee items, priced once we know headcount.</p>
-            )}
           </div>
 
           <form className="pr-form" onSubmit={handleSubmit}>

@@ -7,5 +7,9 @@
     "directory": "./dist",
     // Unknown paths (e.g. /invoices/123 on refresh) fall back to index.html
     "not_found_handling": "single-page-application"
-  }
+  },
+  // Non-production branch builds deploy with `wrangler preview`, which refuses
+  // to run without this block. Empty is valid: assets and compatibility stay
+  // at the top level.
+  "previews": {}
 }

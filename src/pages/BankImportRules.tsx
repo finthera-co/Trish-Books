@@ -47,7 +47,7 @@ export default function BankImportRules() {
   const [draft, setDraft] = useState<Draft>(EMPTY);
 
   const postable = useMemo(
-    () => (accounts || []).filter((a: any) => a.is_active && a.is_postable && !a.is_control_account),
+    () => (accounts || []).filter((a: any) => a.is_active && !a.is_control_account),
     [accounts]
   );
   const acctLabel = (id: string) => {

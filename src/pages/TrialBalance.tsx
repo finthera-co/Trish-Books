@@ -1,5 +1,5 @@
-import { useState, useMemo, Fragment, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import { useState, useMemo, Fragment, useCallback, useEffect, useRef } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Download, FileText, Printer, ChevronDown, ChevronRight, AlertTriangle, FileSpreadsheet, Loader2, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { buildGeneralLedgerRows, getVisibleLeafAccountIds, fmtAmt, fmtBal } from
 import { computeGlFingerprint, formatGlFingerprintLine } from "@/lib/glReportExport";
 import { exportTrialBalanceCsv, exportTrialBalancePdf } from "@/lib/trialBalanceExport";
 import { downloadTrialBalanceWorkbook } from "@/lib/trialBalanceWorkbook";
+import { TrialBalanceImbalance } from "@/components/reports/TrialBalanceImbalance";
 import { describeStepError } from "@/lib/errorMessage";
 import {
   buildTrialBalanceGroups, filterVarianceRows, computeVarianceStats,
@@ -41,6 +42,10 @@ export default function TrialBalance() {
   const { appUser } = useAuth();
   const navigate = useNavigate();
   const { data: fiscalPeriods } = useFiscalPeriods();
+  // Drill-through from an account's context menu ("Run Report → Trial Balance").
+  const [searchParams] = useSearchParams();
+  const highlightAccountId = searchParams.get("highlight");
+  const highlightScrolledRef = useRef<string | null>(null);
 
   const [dateFrom, setDateFrom] = useState(defaultDateFrom);
   const [dateTo, setDateTo] = useState(() => new Date().toISOString().slice(0, 10));
@@ -98,6 +103,15 @@ export default function TrialBalance() {
 
   const { groups, grand } = useMemo(() => buildTrialBalanceGroups(filteredRows), [filteredRows]);
 
+  // The balance check always speaks for the whole report. "Show only audit
+  // variances" renders a deliberate subset, whose totals are not supposed to
+  // agree — reading the banner off it would raise an alarm the ledger never
+  // sounded.
+  const reportTotals = useMemo(
+    () => (varianceOnly ? buildTrialBalanceGroups(rows ?? []).grand : grand),
+    [varianceOnly, rows, grand]
+  );
+
   const varianceStats = useMemo(() => computeVarianceStats(rows ?? []), [rows]);
   const basis = useMemo(() => openingBasis(rows ?? []), [rows]);
 
@@ -111,8 +125,27 @@ export default function TrialBalance() {
   const collapseAll = () => setCollapsed(new Set(groups.map((g) => g.key)));
   const expandAll = () => setCollapsed(new Set());
 
-  const closingDiff = closingDifference(grand);
+  // Ensure the highlighted account's group is expanded, then scroll to and
+  // flash its row. Runs once per highlight id (not on every collapse toggle).
+  useEffect(() => {
+    if (!highlightAccountId || highlightScrolledRef.current === highlightAccountId) return;
+    const ownerGroup = groups.find((g) => g.rows.some((r) => r.account_id === highlightAccountId));
+    if (!ownerGroup) return;
+    if (collapsed.has(ownerGroup.key)) {
+      setCollapsed((prev) => { const next = new Set(prev); next.delete(ownerGroup.key); return next; });
+    }
+    highlightScrolledRef.current = highlightAccountId;
+    setTimeout(() => {
+      document.querySelector(`[data-account-id="${highlightAccountId}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 200);
+  }, [highlightAccountId, groups, collapsed]);
+
+  const closingDiff = closingDifference(reportTotals);
   const isUnbalanced = Math.abs(closingDiff) > 0.005;
+  // The TOTAL row adds up the rows on screen. Under the variance filter those
+  // are a subset, so it is not the figure the banner is quoting and must not be
+  // painted as the failing total.
+  const totalRowIsWholeReport = !varianceOnly;
 
   /** Every figure on a row traces back to the same place — the ledger behind it. */
   const openLedger = useCallback(
@@ -122,6 +155,9 @@ export default function TrialBalance() {
     },
     [navigate, dateFrom, dateTo]
   );
+
+  /** A journal entry named as a cause of the difference, opened where it lives. */
+  const openEntry = useCallback((entryId: string) => navigate(`/accounting/journals/${entryId}`), [navigate]);
 
   /**
    * Trial Balance and General Ledger in one workbook. The ledger is fetched at
@@ -298,9 +334,15 @@ export default function TrialBalance() {
         {!isLoading && !error && rows?.length ? <OpeningBasisNote basis={basis} dateFrom={dateFrom} /> : null}
 
         {isUnbalanced && !isLoading && (
-          <div className="print:hidden mb-3 rounded-lg border border-red-200 bg-red-50 dark:bg-red-950/20 dark:border-red-800 px-4 py-2.5 text-sm text-red-900 dark:text-red-200 font-medium">
-            Out of balance: closing debits exceed credits by {fmtBal(closingDiff)}. Review the ledger for the source of the difference.
-          </div>
+          <TrialBalanceImbalance
+            dateFrom={dateFrom}
+            dateTo={dateTo}
+            includeInactive={includeInactive}
+            closingDifference={closingDiff}
+            isFilteredView={varianceOnly}
+            onOpenAccount={openLedger}
+            onOpenEntry={openEntry}
+          />
         )}
 
         {isLoading ? (
@@ -338,7 +380,7 @@ export default function TrialBalance() {
             </thead>
             <tbody>
               {groups.map((g) => (
-                <GroupRows key={g.key} group={g} isCollapsed={collapsed.has(g.key)} onToggle={() => toggleCollapse(g.key)} onOpenLedger={openLedger} />
+                <GroupRows key={g.key} group={g} isCollapsed={collapsed.has(g.key)} onToggle={() => toggleCollapse(g.key)} onOpenLedger={openLedger} highlightAccountId={highlightAccountId} />
               ))}
               <tr className="border-t-2 border-foreground/30 font-bold">
                 <td></td>
@@ -347,8 +389,8 @@ export default function TrialBalance() {
                 <td className="px-3 py-2 text-right font-mono tabular-nums">{fmtBal(grand.opening_credit)}</td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">{fmtBal(grand.period_debit)}</td>
                 <td className="px-3 py-2 text-right font-mono tabular-nums">{fmtBal(grand.period_credit)}</td>
-                <td className={`px-3 py-2 text-right font-mono tabular-nums ${isUnbalanced ? "text-destructive" : ""}`}>{fmtBal(grand.closing_debit)}</td>
-                <td className={`px-3 py-2 text-right font-mono tabular-nums ${isUnbalanced ? "text-destructive" : ""}`}>{fmtBal(grand.closing_credit)}</td>
+                <td className={`px-3 py-2 text-right font-mono tabular-nums ${isUnbalanced && totalRowIsWholeReport ? "text-destructive" : ""}`}>{fmtBal(grand.closing_debit)}</td>
+                <td className={`px-3 py-2 text-right font-mono tabular-nums ${isUnbalanced && totalRowIsWholeReport ? "text-destructive" : ""}`}>{fmtBal(grand.closing_credit)}</td>
               </tr>
             </tbody>
           </table>
@@ -382,8 +424,8 @@ function OpeningBasisNote({ basis, dateFrom }: { basis: ReturnType<typeof openin
 }
 
 function GroupRows({
-  group, isCollapsed, onToggle, onOpenLedger,
-}: { group: GroupBlock; isCollapsed: boolean; onToggle: () => void; onOpenLedger: (accountId: string) => void }) {
+  group, isCollapsed, onToggle, onOpenLedger, highlightAccountId,
+}: { group: GroupBlock; isCollapsed: boolean; onToggle: () => void; onOpenLedger: (accountId: string) => void; highlightAccountId?: string | null }) {
   return (
     <Fragment>
       <tr className="bg-muted/40">
@@ -394,7 +436,9 @@ function GroupRows({
         </td>
         <td colSpan={7} className="px-3 py-2 font-semibold text-foreground text-xs uppercase tracking-wide">{group.label}</td>
       </tr>
-      {!isCollapsed && group.rows.map((r) => <AccountRow key={r.account_id} row={r} onOpenLedger={onOpenLedger} />)}
+      {!isCollapsed && group.rows.map((r) => (
+        <AccountRow key={r.account_id} row={r} onOpenLedger={onOpenLedger} isHighlighted={r.account_id === highlightAccountId} />
+      ))}
       <tr className="border-t border-border font-semibold">
         <td></td>
         <td className="px-3 py-1.5 text-foreground text-xs">Total {group.label}</td>
@@ -410,7 +454,7 @@ function GroupRows({
   );
 }
 
-function AccountRow({ row, onOpenLedger }: { row: TrialBalanceRow; onOpenLedger: (accountId: string) => void }) {
+function AccountRow({ row, onOpenLedger, isHighlighted }: { row: TrialBalanceRow; onOpenLedger: (accountId: string) => void; isHighlighted?: boolean }) {
   const open = openingSplit(row);
   const close = closingSplit(row);
   const hasVariance = row.has_audit_row && Math.abs(row.opening_variance) > 0.005;
@@ -433,7 +477,10 @@ function AccountRow({ row, onOpenLedger }: { row: TrialBalanceRow; onOpenLedger:
     );
 
   return (
-    <tr className={`border-b border-border/40 hover:bg-primary/5 ${hasVariance ? "border-l-2 border-l-amber-500" : ""}`}>
+    <tr
+      data-account-id={row.account_id}
+      className={`border-b border-border/40 hover:bg-primary/5 ${hasVariance ? "border-l-2 border-l-amber-500" : ""} ${isHighlighted ? "bg-primary/10 ring-1 ring-inset ring-primary/40" : ""}`}
+    >
       <td className="px-3 py-1.5 font-mono text-xs text-muted-foreground">
         <button onClick={drill} title={title} className={linkClass}>{row.account_code}</button>
       </td>

@@ -1,7 +1,8 @@
 import { useEffect } from "react";
-import { Outlet, useNavigate } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import GlobalTopNav from "./GlobalTopNav";
+import NavRail from "./NavRail";
 import { useAuth } from "@/contexts/AuthContext";
 import { listVerifiedTotpFactors } from "@/hooks/useMfa";
 import { useIdleTimer } from "@/hooks/useIdleTimer";
@@ -9,7 +10,11 @@ import { useNetworkStatus } from "@/hooks/useNetworkStatus";
 import IdleWarningModal from "@/components/IdleWarningModal";
 import NetworkStatusOverlay from "@/components/NetworkStatusOverlay";
 import FullScreenLoader from "@/components/FullScreenLoader";
+import KeyboardShortcutsDialog from "@/components/KeyboardShortcutsDialog";
+import WindowManager from "@/components/windows/WindowManager";
+import { useGlobalKeyboard } from "@/hooks/useGlobalKeyboard";
 import { useAppStore, useIsSwitching, useTenantId } from "@/stores/useAppStore";
+import { useNavStore, moduleIdForPath } from "@/stores/useNavStore";
 import { useQueryClient } from "@tanstack/react-query";
 
 export default function AppLayout() {
@@ -21,6 +26,17 @@ export default function AppLayout() {
   const tenantId = useTenantId();
   const setTenantId = useAppStore((s) => s.setTenantId);
   const queryClient = useQueryClient();
+  const location = useLocation();
+  const setActiveModule = useNavStore((s) => s.setActiveModule);
+  const setNavTenantScope = useNavStore((s) => s.setTenantScope);
+
+  useGlobalKeyboard();
+
+  // Derive the active module from the URL on every navigation — covers
+  // NavRail clicks, deep links, refreshes and back/forward.
+  useEffect(() => {
+    setActiveModule(moduleIdForPath(location.pathname));
+  }, [location.pathname, setActiveModule]);
 
   // Keep global tenant store in sync with the authenticated user's tenant.
   // Passing queryClient triggers blocking prefetch of CRITICAL_QUERIES so
@@ -28,6 +44,13 @@ export default function AppLayout() {
   useEffect(() => {
     setTenantId(appUser?.tenant_id ?? null, queryClient);
   }, [appUser?.tenant_id, setTenantId, queryClient]);
+
+  // Bookmarks and pinned modules are per-tenant preferences — re-hydrate them
+  // from this tenant's own storage whenever the authenticated tenant changes,
+  // so one tenant's nav customization never leaks into another's.
+  useEffect(() => {
+    setNavTenantScope(appUser?.tenant_id ?? null);
+  }, [appUser?.tenant_id, setNavTenantScope]);
 
   // Block render until the tenant's critical data is hydrated.
   // Without this gate, child pages would render against an empty cache.
@@ -66,10 +89,15 @@ export default function AppLayout() {
     <div className="flex flex-col h-screen w-full overflow-hidden">
       <NetworkStatusOverlay isOffline={isOffline} isSlow={isSlow} />
       <GlobalTopNav />
-      <div className={`flex-1 flex flex-col min-w-0 overflow-hidden ${isSlow && !isOffline ? "mt-10" : ""}`}>
-        <Outlet />
+      <div className={`flex-1 flex flex-row min-w-0 overflow-hidden ${isSlow && !isOffline ? "mt-10" : ""}`}>
+        <NavRail />
+        <main className="flex-1 min-w-0 flex flex-col overflow-hidden bg-background">
+          <Outlet />
+        </main>
       </div>
+      <WindowManager />
       <IdleWarningModal open={isIdle && countdown > 0} countdown={countdown} onStayLoggedIn={resetIdle} />
+      <KeyboardShortcutsDialog />
       {(isSwitching || needsHydration) && <FullScreenLoader />}
     </div>
   );

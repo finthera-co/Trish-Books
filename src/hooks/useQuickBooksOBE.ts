@@ -204,7 +204,7 @@ export function useSaveQuickBooksOB() {
 
       // If editing, void the old entry first
       if (params.editEntryId) {
-        await supabase
+        const { error: voidErr } = await supabase
           .from("journal_entries")
           .update({
             status: "voided",
@@ -214,6 +214,7 @@ export function useSaveQuickBooksOB() {
           })
           .eq("id", params.editEntryId)
           .eq("tenant_id", appUser.tenant_id);
+        if (voidErr) throw voidErr;
       }
 
       // Void ANY existing opening balance entries for this account (both inline and OB-page)
@@ -229,7 +230,7 @@ export function useSaveQuickBooksOB() {
         const lines = (je.journal_lines || []) as any[];
         const hasAccount = lines.some((l: any) => l.account_id === params.accountId);
         if (hasAccount) {
-          await supabase
+          const { error: voidErr } = await supabase
             .from("journal_entries")
             .update({
               status: "voided",
@@ -239,6 +240,7 @@ export function useSaveQuickBooksOB() {
             })
             .eq("id", je.id)
             .eq("tenant_id", appUser.tenant_id);
+          if (voidErr) throw voidErr;
         }
       }
 
@@ -352,7 +354,7 @@ export function useVoidOBEntry() {
       const accountLine = lines.find((l: any) => l.account_id !== obeId);
 
       // Void the entry
-      await supabase
+      const { error: voidErr } = await supabase
         .from("journal_entries")
         .update({
           status: "voided",
@@ -362,6 +364,7 @@ export function useVoidOBEntry() {
         })
         .eq("id", journalEntryId)
         .eq("tenant_id", appUser.tenant_id);
+      if (voidErr) throw voidErr;
 
       // Reset account opening balance
       if (accountLine) {
@@ -424,7 +427,7 @@ export function useDeleteOBEntry() {
       const accountLine = lines.find((l: any) => l.account_id !== obeId);
 
       // Void journal (we never delete journals)
-      await supabase
+      const { error: voidErr } = await supabase
         .from("journal_entries")
         .update({
           status: "voided",
@@ -434,6 +437,7 @@ export function useDeleteOBEntry() {
         })
         .eq("id", journalEntryId)
         .eq("tenant_id", appUser.tenant_id);
+      if (voidErr) throw voidErr;
 
       // Reset account
       if (accountLine) {

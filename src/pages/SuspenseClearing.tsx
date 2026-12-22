@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   HelpCircle, CheckCircle2, Clock, Wand2, Loader2,
   Search, ArrowUp, ArrowDown, ArrowUpDown, X, Download, Landmark,
-  CalendarDays,
+  CalendarDays, Split, Trash2, CornerDownLeft,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -26,6 +26,7 @@ import AccountCombobox from "@/components/shared/AccountCombobox";
 import {
   useSuspenseLines,
   useClearSuspense,
+  useSplitSuspenseLine,
   useSuspenseClearedStats,
   useImportedBankAccounts,
   useAmendSuspenseLineDate,
@@ -38,6 +39,30 @@ function ageDays(iso: string): number {
 
 function lineAmount(l: SuspenseLine): number {
   return Number(l.debit || 0) > 0 ? Number(l.debit) : Number(l.credit || 0);
+}
+
+/** Cents, so a split is compared and posted on exact 2dp figures. */
+function cents(n: number): number {
+  return Math.round(n * 100);
+}
+
+function parseAmount(raw: string): number {
+  const n = Number(raw.replace(/[^0-9.-]/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** One leg of a split: where part of the line goes, how much, and why. */
+interface Alloc {
+  key: string;
+  account_id: string;
+  amount: string;
+  /** Posted as the journal line's memo, so each part is legible in the ledger. */
+  memo: string;
+}
+
+let allocSeq = 0;
+function blankAlloc(amount = ""): Alloc {
+  return { key: `a${++allocSeq}`, account_id: "", amount, memo: "" };
 }
 
 function reasonText(l: SuspenseLine): string {
@@ -197,7 +222,7 @@ function DateCell({
             />
           </div>
           <p className="text-[11px] leading-snug text-muted-foreground">
-            The suspense journal moves to this date as well, and the reclass will post on it when
+            The suspense journal moves to this date as well, and the reclassification will use it when
             this item is cleared. Only open items can be re-dated, and neither date may sit in a
             closed period.
             {amended && (
@@ -266,6 +291,7 @@ export default function SuspenseClearing() {
     [accounts]
   );
   const clearMut = useClearSuspense();
+  const splitMut = useSplitSuspenseLine();
   const amendDate = useAmendSuspenseLineDate();
   // Which row's date is in flight, so only that cell shows a spinner.
   const [dateSavingId, setDateSavingId] = useState<string | null>(null);
@@ -287,11 +313,22 @@ export default function SuspenseClearing() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [dialogOpen, setDialogOpen] = useState(false);
   const [targetAccount, setTargetAccount] = useState("");
+  // Narration for the reclassified journal line — the Description column of the
+  // Journal Entries page. Distinct from `note`, which annotates the entry.
+  const [targetMemo, setTargetMemo] = useState("");
   const [note, setNote] = useState("");
   const [teachVariant, setTeachVariant] = useState(false);
+  // Splitting is a single-line operation: one lump-sum line broken across
+  // several ledgers. It is offered only when exactly one row is selected,
+  // because there is no sensible way to spread one set of amounts over many.
+  const [splitMode, setSplitMode] = useState(false);
+  const [allocs, setAllocs] = useState<Alloc[]>([]);
+  // Which split row (by key) opened the New-account form; null = the
+  // single-account picker, so the created account lands where it was asked for.
+  const [newAccountFor, setNewAccountFor] = useState<string | null>(null);
 
   const postable = useMemo(
-    () => (accounts || []).filter((a: any) => a.is_active && a.is_postable && !a.is_control_account),
+    () => (accounts || []).filter((a: any) => a.is_active && !a.is_control_account),
     [accounts]
   );
 
@@ -517,6 +554,71 @@ export default function SuspenseClearing() {
     });
   }
 
+  // ── Split one line across several accounts ────────────────────────────────
+  // Only ever the single selected row: the amounts typed here belong to that
+  // line and nothing else.
+  const soleLine = selectedLines.length === 1 ? selectedLines[0] : null;
+  const splitTotal = soleLine ? lineAmount(soleLine) : 0;
+  const splitSide = soleLine ? (Number(soleLine.debit || 0) > 0 ? "Dr" : "Cr") : "";
+  const allocatedCents = allocs.reduce((sum, a) => sum + cents(parseAmount(a.amount)), 0);
+  const remainingCents = cents(splitTotal) - allocatedCents;
+  const remaining = remainingCents / 100;
+  const allocsFilled = allocs.length > 0 && allocs.every((a) => a.account_id && cents(parseAmount(a.amount)) > 0);
+  const splitValid = !!soleLine && allocsFilled && remainingCents === 0;
+
+  // Leaving the dialog — either way — drops the split, so the next item never
+  // opens with the previous one's amounts in it.
+  useEffect(() => {
+    if (!dialogOpen) {
+      setSplitMode(false);
+      setAllocs([]);
+      setNewAccountFor(null);
+      setTargetMemo("");
+    }
+  }, [dialogOpen]);
+
+  // Two rows to start with: a split of one is just the single-account path.
+  function startSplit() {
+    setSplitMode(true);
+    setAllocs([blankAlloc(), blankAlloc()]);
+  }
+  function stopSplit() {
+    setSplitMode(false);
+    setAllocs([]);
+  }
+  function patchAlloc(key: string, patch: Partial<Alloc>) {
+    setAllocs((prev) => prev.map((a) => (a.key === key ? { ...a, ...patch } : a)));
+  }
+  function removeAlloc(key: string) {
+    setAllocs((prev) => prev.filter((a) => a.key !== key));
+  }
+  // Fills the row with whatever is still unallocated, so the last line of a
+  // split never has to be worked out by hand.
+  function fillRemaining(key: string) {
+    const row = allocs.find((a) => a.key === key);
+    if (!row) return;
+    const others = allocs.reduce((sum, a) => (a.key === key ? sum : sum + cents(parseAmount(a.amount))), 0);
+    const left = cents(splitTotal) - others;
+    if (left <= 0) return;
+    patchAlloc(key, { amount: (left / 100).toFixed(2) });
+  }
+
+  async function submitSplit() {
+    if (!soleLine || !splitValid) return;
+    await splitMut.mutateAsync({
+      line_id: soleLine.id,
+      allocations: allocs.map((a) => ({
+        account_id: a.account_id,
+        amount: Number((cents(parseAmount(a.amount)) / 100).toFixed(2)),
+        memo: a.memo.trim() || null,
+      })),
+      note: note || undefined,
+    });
+    setDialogOpen(false);
+    setSelected(new Set());
+    setNote("");
+  }
+
   async function submitClear() {
     if (!targetAccount || selected.size === 0) return;
     // Clearing and teaching happen in ONE transaction: the engine binds this
@@ -527,10 +629,12 @@ export default function SuspenseClearing() {
       target_account_id: targetAccount,
       note: note || undefined,
       teach_variant: teachVariant && commonVariant ? commonVariant : undefined,
+      memo: targetMemo.trim() || undefined,
     });
     setDialogOpen(false);
     setSelected(new Set());
     setTargetAccount("");
+    setTargetMemo("");
     setNote("");
     setTeachVariant(false);
   }
@@ -549,8 +653,9 @@ export default function SuspenseClearing() {
         <p className="text-sm text-muted-foreground">
           Reclassify imported lines parked in <strong>Unrecognized Payments</strong> (money out) and{" "}
           <strong>Unrecognized Deposits</strong> (money in) to their final ledger account. Items are grouped by the
-          bank they were imported against, so one account can be cleared to zero at a time. Each clearing generates
-          a reclass journal out of the matching holding account; the original entry is never changed.
+          bank they were imported against, so one account can be cleared to zero at a time. Clearing re-codes the
+          imported entry itself, so each transaction stays a single line in the ledger — no second journal. If the
+          period is already closed it posts a dated reclassification instead, leaving the closed period untouched.
         </p>
       </div>
 
@@ -768,15 +873,135 @@ export default function SuspenseClearing() {
       </Card>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
+        <DialogContent className={cn("max-h-[85vh] overflow-y-auto", splitMode && "sm:max-w-2xl")}>
           <DialogHeader>
-            <DialogTitle>Clear {selected.size} item(s) from Suspense</DialogTitle>
+            <DialogTitle>
+              {splitMode ? "Split 1 item across accounts" : `Clear ${selected.size} item(s) from Suspense`}
+            </DialogTitle>
             <DialogDescription>
-              A reclass journal moves each line from Suspense to the account below, dated on the original
-              transaction. The original entry stays untouched.
+              {splitMode
+                ? "The imported entry is re-coded from Suspense into the parts below, keeping its original date. The parts must add up to the full amount. If that period is closed, a dated reclassification is posted instead."
+                : "The imported entry is re-coded from Suspense to the account below, keeping its original date and its bank side. If that period is closed, a dated reclassification is posted instead."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
+            {/* The line being split, kept in view: what it was, and what is
+                still unallocated after the rows below. */}
+            {splitMode && soleLine && (
+              <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-2">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">{soleLine.description || soleLine.name || "—"}</p>
+                    <p className="text-xs text-muted-foreground font-mono">
+                      {soleLine.txn_date ?? "—"} · {bankNameOf(soleLine.bank_account_id)}
+                    </p>
+                  </div>
+                  <p className="text-sm font-mono font-semibold shrink-0 tabular-nums">
+                    {formatCurrency(splitTotal)} <span className="text-muted-foreground">{splitSide}</span>
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-3 border-t border-border pt-2 text-sm tabular-nums">
+                  <span className="text-muted-foreground">
+                    Allocated {formatCurrency(allocatedCents / 100)} of {formatCurrency(splitTotal)}
+                  </span>
+                  <span
+                    className={cn(
+                      "font-mono font-semibold",
+                      remainingCents === 0 ? "text-primary" : remainingCents > 0 ? "text-amber-600" : "text-destructive"
+                    )}
+                  >
+                    {remainingCents < 0 ? "Over by " : "Remaining "}
+                    {formatCurrency(Math.abs(remaining))}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {splitMode ? (
+              <div className="space-y-2">
+                <Label className="text-sm">Split across accounts</Label>
+                {allocs.map((a, i) => (
+                  <div key={a.key} className="rounded-md border border-border/60 p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                        Part {i + 1}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          type="button" variant="ghost" size="icon" className="h-7 w-7"
+                          onClick={() => fillRemaining(a.key)}
+                          disabled={remainingCents <= 0 && cents(parseAmount(a.amount)) === 0}
+                          title="Put the unallocated balance on this row"
+                        >
+                          <CornerDownLeft className="w-3.5 h-3.5" />
+                        </Button>
+                        <Button
+                          type="button" variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground"
+                          onClick={() => removeAlloc(a.key)}
+                          disabled={allocs.length <= 1}
+                          title="Remove this part"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-[1fr_8rem] gap-2">
+                      <div className="space-y-1 min-w-0">
+                        <Label className="text-[11px] text-muted-foreground">Account</Label>
+                        <AccountCombobox
+                          options={postable}
+                          value={a.account_id}
+                          onChange={(id) => patchAlloc(a.key, { account_id: id })}
+                          placeholder="Ledger account…"
+                          onCreateNew={() => { setNewAccountFor(a.key); setAccountFormOpen(true); }}
+                          createLabel="Create new ledger account"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-muted-foreground">Amount</Label>
+                        <Input
+                          value={a.amount}
+                          onChange={(e) => patchAlloc(a.key, { amount: e.target.value })}
+                          inputMode="decimal"
+                          placeholder="0.00"
+                          className="h-9 text-right font-mono"
+                          aria-label={`Amount for part ${i + 1}`}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Posted as this leg's memo, which is what the Journal
+                        Entries page prints in its Description column. Without
+                        it every part of the split reads as the same text. */}
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-muted-foreground">Description</Label>
+                      <Input
+                        value={a.memo}
+                        onChange={(e) => patchAlloc(a.key, { memo: e.target.value })}
+                        placeholder="What this part is for — e.g. October rent share"
+                        className="h-9 text-sm"
+                        aria-label={`Description for part ${i + 1}`}
+                      />
+                    </div>
+                  </div>
+                ))}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <Button type="button" variant="outline" size="sm" onClick={() => setAllocs((p) => [...p, blankAlloc()])}>
+                    <Plus className="w-3.5 h-3.5 mr-1" /> Add account
+                  </Button>
+                  <Button type="button" variant="ghost" size="sm" onClick={stopSplit}>
+                    Send the whole line to one account instead
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  The arrow drops whatever is still unallocated onto that part. Naming the same account twice is fine —
+                  the journal carries one leg per account. The whole split posts as one entry on the{" "}
+                  <strong>Journal Entries</strong> page: a line per account, each showing the description typed against
+                  it. Leave a description blank and that line inherits the entry's own description.
+                </p>
+              </div>
+            ) : (
             <div>
               <Label className="text-sm">Final account</Label>
               <div className="flex items-start gap-2">
@@ -791,19 +1016,52 @@ export default function SuspenseClearing() {
                 {/* No suitable ledger yet? Open the full Chart-of-Accounts
                     creation dialog. On save we pre-select the new account here. */}
                 <Button type="button" variant="outline" size="sm" className="shrink-0 gap-1 h-9"
-                  onClick={() => setAccountFormOpen(true)}>
+                  onClick={() => { setNewAccountFor(null); setAccountFormOpen(true); }}>
                   <Plus className="w-3.5 h-3.5" /> New account
                 </Button>
               </div>
               <p className="text-xs text-muted-foreground mt-1">
                 No matching account? Use <strong>New account</strong> to create a ledger account — it appears here selected.
               </p>
+
+              {/* Posted as the reclassified line's memo, which is what the
+                  Journal Entries page prints in its Description column. Blank
+                  leaves the line inheriting the entry's own description. */}
+              <div className="mt-3 space-y-1">
+                <Label className="text-sm">Description</Label>
+                <Input
+                  value={targetMemo}
+                  onChange={(e) => setTargetMemo(e.target.value)}
+                  placeholder="What this is for — e.g. October rent"
+                  className="h-9 text-sm"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Shows against this account on the <strong>Journal Entries</strong> page
+                  {selected.size > 1 && <> — the same description goes on all {selected.size} lines</>}. Leave it blank
+                  and the line inherits the entry's own description.
+                </p>
+              </div>
+              {/* One line, one lump sum, more than one ledger — the whole
+                  reason an item sits in Suspense unresolved. */}
+              {soleLine && (
+                <Button type="button" variant="outline" size="sm" className="mt-2 gap-1" onClick={startSplit}>
+                  <Split className="w-3.5 h-3.5" /> Split this {formatCurrency(splitTotal)} across accounts
+                </Button>
+              )}
+              {!soleLine && selected.size > 1 && (
+                <p className="text-xs text-muted-foreground mt-2">
+                  Select a single row to split its amount across several accounts.
+                </p>
+              )}
             </div>
+            )}
             <div>
               <Label className="text-sm">Note (optional)</Label>
               <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Why this account…" rows={2} />
             </div>
-            {commonVariant && (
+            {/* Teaching binds one raw variant to one account, so it has no
+                meaning for a line deliberately going to several. */}
+            {commonVariant && !splitMode && (
               <label className="flex items-start gap-2 text-sm">
                 <Check2 checked={teachVariant} onCheckedChange={(v) => setTeachVariant(!!v)} className="mt-0.5" />
                 <span>
@@ -815,9 +1073,27 @@ export default function SuspenseClearing() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDialogOpen(false)}>Cancel</Button>
-            <Button onClick={submitClear} disabled={!targetAccount || clearMut.isPending}>
-              {clearMut.isPending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Clearing…</> : "Clear & reclassify"}
-            </Button>
+            {splitMode ? (
+              <Button
+                onClick={submitSplit}
+                disabled={!splitValid || splitMut.isPending}
+                title={
+                  !allocsFilled
+                    ? "Give every row an account and an amount"
+                    : remainingCents !== 0
+                      ? "The parts must add up to the line amount"
+                      : undefined
+                }
+              >
+                {splitMut.isPending
+                  ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Splitting…</>
+                  : `Split & reclassify${allocs.length ? ` (${allocs.length})` : ""}`}
+              </Button>
+            ) : (
+              <Button onClick={submitClear} disabled={!targetAccount || clearMut.isPending}>
+                {clearMut.isPending ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Clearing…</> : "Clear & reclassify"}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -836,8 +1112,12 @@ export default function SuspenseClearing() {
           // Only pre-select it when it is a valid reclass target, otherwise the
           // picker would show the placeholder while a hidden id sat in state.
           const postableResult =
-            result?.is_postable !== false && !(result as any)?.is_control_account;
-          if (result?.id && postableResult) setTargetAccount(result.id);
+            !(result as any)?.is_control_account;
+          if (result?.id && postableResult) {
+            if (newAccountFor) patchAlloc(newAccountFor, { account_id: result.id });
+            else setTargetAccount(result.id);
+          }
+          setNewAccountFor(null);
           setAccountFormOpen(false);
         }}
         onCreateCategory={async (data) => {

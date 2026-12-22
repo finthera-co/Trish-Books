@@ -273,7 +273,9 @@ export default function UsersPage() {
                   <select value={roleId} onChange={(e) => setRoleId(e.target.value)}
                     className="mt-1 w-full text-sm border border-input rounded-lg px-3 py-2 bg-background text-foreground">
                     <option value="">Select role...</option>
-                    {roles?.filter(r => !isSuperAdmin ? !["Super Admin"].includes(r.role_name) : true)
+                    {/* "Employee" only opened the removed /me portal; a user given it now has no access. */}
+                    {roles?.filter(r => r.role_name !== "Employee")
+                      .filter(r => !isSuperAdmin ? !["Super Admin"].includes(r.role_name) : true)
                       .map((r) => {
                         const meta = ROLE_META[r.role_name];
                         return <option key={r.id} value={r.id}>{r.role_name}{meta ? ` — ${meta.description}` : ""}</option>;

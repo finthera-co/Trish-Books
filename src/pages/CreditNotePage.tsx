@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Receipt, Plus, MoreHorizontal, Ban, Trash2, CheckCircle2, XCircle, Send, FileDown } from "lucide-react";
+import { ArrowLeft, Receipt, Plus, MoreHorizontal, Ban, Trash2, CheckCircle2, XCircle, Send, FileDown, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -32,6 +32,8 @@ import {
   type CreditNoteItemInput,
 } from "@/hooks/useARModule";
 import { formatDate } from "@/lib/format";
+import { TaxInvoiceError } from "@/lib/taxInvoiceData";
+import { downloadVatCreditNotePdf } from "@/lib/vatCreditNote";
 
 const NO_INVOICE = "__none__";
 
@@ -81,6 +83,20 @@ export default function CreditNotePage() {
   const { data: invoices } = useInvoices();
   const { data: creditNotes, isLoading } = useCreditNotes();
   const { data: taxProfile } = useTaxProfile();
+  // Statutory VAT credit note: only a VAT-registered tenant issues one, and
+  // only against an invoice whose tax invoice was issued (the loader checks).
+  const [vatCnBusy, setVatCnBusy] = useState(false);
+  const handleVatCreditNote = async (cn: any) => {
+    setVatCnBusy(true);
+    try {
+      await downloadVatCreditNotePdf(cn.id, cn.tenant_id);
+      toast.success(`VAT credit note ${cn.credit_note_number} downloaded`);
+    } catch (e: any) {
+      toast.error(e instanceof TaxInvoiceError ? e.message : "Failed to build VAT credit note: " + (e?.message || "unknown error"));
+    } finally {
+      setVatCnBusy(false);
+    }
+  };
   const { data: taxCodes } = useTaxCodes();
   const { data: taxGroups } = useTaxGroups();
   const createCreditNote = useCreateCreditNote();
@@ -613,6 +629,15 @@ export default function CreditNotePage() {
                             {cn.status === "draft" && (
                               <DropdownMenuItem className="text-destructive" onClick={() => deleteDraft.mutate({ credit_note_id: cn.id })}>
                                 <Trash2 className="w-4 h-4 mr-2" /> Delete draft
+                              </DropdownMenuItem>
+                            )}
+                            {cn.status === "posted" && vatRegistered && (
+                              <DropdownMenuItem
+                                onClick={() => handleVatCreditNote(cn)}
+                                disabled={vatCnBusy || !cn.invoice_id}
+                                title={!cn.invoice_id ? "A VAT credit note must quote the tax invoice it corrects — this credit note isn't linked to an invoice" : "Statutory credit note against the issued tax invoice"}
+                              >
+                                <FileText className="w-4 h-4 mr-2" /> VAT Credit Note (PDF)
                               </DropdownMenuItem>
                             )}
                             {cn.status === "posted" && (

@@ -10,11 +10,19 @@ jobs:
   unit:
     name: Unit tests
     runs-on: ubuntu-latest
+    # .env is gitignored, so CI has no Supabase settings and every test that
+    # imports the client dies at load with "supabaseUrl is required". The suite
+    # never talks to Supabase (calls are mocked), so placeholders are enough.
+    # Not secrets: never put real project values here.
+    env:
+      VITE_SUPABASE_URL: http://127.0.0.1:54321
+      VITE_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-anon-key
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # Same Node as the Cloudflare build (wrangler needs >= 22.19).
+          node-version-file: .node-version
           cache: npm
       - run: npm ci
       # Note: a repo-wide `tsc --noEmit` gate is intentionally omitted — the

@@ -370,15 +370,19 @@ async function fetchOpenInvoices(supabase: any, tenantId: string): Promise<OpenI
   if (!invs || invs.length === 0) return [];
 
   // Compute balance_due via payments_received
+  // Chunked: one `.in()` with every open invoice id overflows the query string.
   const ids = invs.map((i: any) => i.id);
-  const { data: pmts } = await supabase
-    .from("payments_received")
-    .select("invoice_id, amount")
-    .in("invoice_id", ids);
   const paidMap = new Map<string, number>();
-  (pmts || []).forEach((p: any) => {
-    paidMap.set(p.invoice_id, (paidMap.get(p.invoice_id) || 0) + Number(p.amount));
-  });
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data: pmts, error: pErr } = await supabase
+      .from("payments_received")
+      .select("invoice_id, amount")
+      .in("invoice_id", ids.slice(i, i + 100));
+    if (pErr) throw pErr;
+    (pmts || []).forEach((p: any) => {
+      paidMap.set(p.invoice_id, (paidMap.get(p.invoice_id) || 0) + Number(p.amount));
+    });
+  }
 
   return invs
     .map((i: any) => {
@@ -589,16 +593,18 @@ async function arInferenceMatch(
 
         // 7. Add the bank-side journal line into reconciliation_transactions as cleared
         const bankLine = jLines!.find((l: any) => l.account_id === bankAccountId)!;
-        const { data: newReconTxn } = await supabase
+        // Upsert on UNIQUE (reconciliation_id, journal_line_id).
+        const { data: newReconTxn, error: rtErr } = await supabase
           .from("reconciliation_transactions")
-          .insert({
+          .upsert({
             reconciliation_id: reconciliationId,
             journal_line_id: bankLine.id,
             cleared: true,
             cleared_date: bf.transaction_date,
-          })
+          }, { onConflict: "reconciliation_id,journal_line_id" })
           .select()
           .single();
+        if (rtErr) throw rtErr;
 
         // 8. Mark bank feed matched
         await supabase.from("bank_feed_transactions").update({
@@ -870,16 +876,18 @@ async function arAllocationMatch(
       }
 
       // Add bank line as cleared recon transaction
-      const { data: newReconTxn } = await supabase
+      // Upsert on UNIQUE (reconciliation_id, journal_line_id).
+      const { data: newReconTxn, error: rtErr } = await supabase
         .from("reconciliation_transactions")
-        .insert({
+        .upsert({
           reconciliation_id: reconciliationId,
           journal_line_id: bankLine!.id,
           cleared: true,
           cleared_date: bf.transaction_date,
-        })
+        }, { onConflict: "reconciliation_id,journal_line_id" })
         .select()
         .single();
+      if (rtErr) throw rtErr;
 
       await supabase.from("bank_feed_transactions").update({
         status: "matched",
@@ -1041,9 +1049,9 @@ serve(async (req) => {
       { global: { headers: { Authorization: authHeader! } } }
     );
 
-    const { reconciliation_id, bank_account_id } = await req.json();
-    if (!reconciliation_id || !bank_account_id) {
-      return new Response(JSON.stringify({ error: "Missing reconciliation_id or bank_account_id" }), {
+    const { reconciliation_id, bank_account_id: requestedBankAccountId } = await req.json();
+    if (!reconciliation_id) {
+      return new Response(JSON.stringify({ error: "Missing reconciliation_id" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
@@ -1051,23 +1059,51 @@ serve(async (req) => {
     // ─── Fetch reconciliation for tenant context ───
     const { data: recon, error: reconErr } = await supabase
       .from("bank_reconciliations")
-      .select("tenant_id, statement_ending_date, status")
+      .select("tenant_id, bank_account_id, statement_ending_date, status, locked_at")
       .eq("id", reconciliation_id)
       .single();
     if (reconErr) throw reconErr;
-    if (recon.status === "reconciled") {
-      return new Response(JSON.stringify({ error: "Reconciliation is already completed" }), {
+    // The bank account always comes from the reconciliation row (RLS-scoped read), never
+    // from the body: rule JEs and AR receipts post to it. A body value is only cross-checked.
+    const bank_account_id: string = recon.bank_account_id;
+    if (requestedBankAccountId && requestedBankAccountId !== bank_account_id) {
+      return new Response(JSON.stringify({ error: "bank_account_id does not match this reconciliation" }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
+    // Checked before anything is posted: the child-row triggers would refuse the
+    // reconciliation_transactions / bank_feed_transactions writes on a completed or
+    // discarded reconciliation, but only after a rule JE had already been created.
+    if (recon.status !== "in_progress" || recon.locked_at) {
+      return new Response(JSON.stringify({ error: `Reconciliation is ${recon.locked_at ? "completed" : recon.status}` }), {
+        status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const { data: canWrite, error: cwErr } = await supabase.rpc("can_write_banking");
+    if (cwErr) throw cwErr;
+    if (!canWrite) {
+      return new Response(JSON.stringify({ error: "You do not have permission to change bank reconciliations" }), {
+        status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
-    // Keyed on the reconciliation's own tenant — this handler runs as service
-    // role with no caller identity, so the loaded row is the only trustworthy
-    // scope. Placed before the matching passes below.
+    // Rate limit per caller (users.id) and per the reconciliation's tenant, before any
+    // matching pass posts. This handler runs as the caller (anon key + JWT), which may
+    // not execute consume_rate_limit, so the limiter gets its own service-role client:
+    // through the caller's client the RPC failed and the limiter silently failed open.
+    const token = authHeader?.replace(/^Bearer\s+/i, "") ?? "";
+    const { data: authData } = token ? await supabase.auth.getUser(token) : { data: null };
+    const { data: appUser } = authData?.user
+      ? await supabase.from("users").select("id").eq("auth_user_id", authData.user.id).maybeSingle()
+      : { data: null };
+    const rateLimitClient = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    );
     const { blocked, headers: rlHeaders } = await enforceRateLimit(
-      supabase,
+      rateLimitClient,
       "match-transactions",
-      { userId: null, tenantId: recon.tenant_id, ip: clientIp(req) },
+      { userId: appUser?.id ?? null, tenantId: recon.tenant_id, ip: clientIp(req) },
     );
     if (blocked) return blocked;
 
@@ -1089,12 +1125,21 @@ serve(async (req) => {
     if (bfErr) throw bfErr;
 
     // ─── Fetch ledger entries with source info ───
-    const { data: reconTxns, error: rtErr } = await supabase
-      .from("reconciliation_transactions")
-      .select("id, journal_line_id, cleared, journal_lines(id, debit, credit, journal_entries(entry_date, description, reference, source_type, source_id))")
-      .eq("reconciliation_id", reconciliation_id)
-      .eq("cleared", false);
-    if (rtErr) throw rtErr;
+    // Paged; advance by page.length (PostgREST max_rows caps any single read).
+    const reconTxns: any[] = [];
+    for (let from = 0; ; ) {
+      const { data: page, error: rtErr } = await supabase
+        .from("reconciliation_transactions")
+        .select("id, journal_line_id, cleared, journal_lines(id, debit, credit, journal_entries(entry_date, description, reference, source_type, source_id))")
+        .eq("reconciliation_id", reconciliation_id)
+        .eq("cleared", false)
+        .order("id", { ascending: true })
+        .range(from, from + 999);
+      if (rtErr) throw rtErr;
+      if (!page || page.length === 0) break;
+      reconTxns.push(...page);
+      from += page.length;
+    }
 
     const ledgerEntries: LedgerEntry[] = (reconTxns || []).map((rt: any) => {
       const jl = rt.journal_lines;

@@ -13,6 +13,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTaxes, useAccounts } from "@/hooks/useData";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { isValidTin } from "@/lib/taxInvoiceData";
 
 interface Props {
   onCreated?: (customerId: string) => void;
@@ -111,6 +112,7 @@ export function QuickCustomerDialog({ onCreated }: Props) {
 
   const handleSave = async () => {
     if (!form.name.trim()) return toast.error("Customer name is required");
+    if (form.tin.trim() && !isValidTin(form.tin)) return toast.error("TIN must be exactly 9 digits (the IRD Taxpayer Identification Number) — or leave it blank.");
     if (!appUser?.tenant_id) return;
     setSaving(true);
     try {
@@ -330,7 +332,10 @@ export function QuickCustomerDialog({ onCreated }: Props) {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label>TIN</Label>
-                <Input value={form.tin} onChange={(e) => set({ tin: e.target.value })} />
+                <Input value={form.tin} onChange={(e) => set({ tin: e.target.value })} inputMode="numeric" maxLength={9} placeholder="9 digits" />
+                {form.tin.trim() && !isValidTin(form.tin) && (
+                  <p className="mt-1 text-xs text-destructive">Must be exactly 9 digits.</p>
+                )}
               </div>
               <div>
                 <Label>VAT Registration No.</Label>

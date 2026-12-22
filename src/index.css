@@ -40,6 +40,8 @@
     --warning-foreground: 0 0% 100%;
 
     --info: 199 89% 48%;
+    --flow-banking: 232 62% 56%;
+    --flow-accounting: 268 52% 54%;
     --info-foreground: 0 0% 100%;
 
     /* Status *ink* — for small status text on a card, where the fill tokens
@@ -119,6 +121,8 @@
     --warning: 38 92% 55%;
     --warning-foreground: 220 13% 9%;
     --info: 199 89% 58%;
+    --flow-banking: 232 75% 68%;
+    --flow-accounting: 268 65% 70%;
     --info-foreground: 220 13% 9%;
     --success-ink: 142 65% 62%;
     --warning-ink: 38 95% 62%;

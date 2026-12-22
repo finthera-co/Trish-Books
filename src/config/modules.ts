@@ -11,7 +11,6 @@ import {
   Wallet,
   Coins,
   RefreshCw,
-  DollarSign,
   TrendingUp,
   BarChart3,
   Shield,
@@ -37,14 +36,12 @@ import {
   Activity,
   AlertTriangle,
   Zap,
-  CalendarCheck,
-  CalendarOff,
-  Upload,
-  Fingerprint,
   MapPin,
   LayoutTemplate,
   HardDrive,
   Package,
+  LayoutDashboard,
+  User,
 } from "lucide-react";
 import type { ModuleConfig } from "@/components/layout/ModuleLayout";
 
@@ -85,6 +82,7 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
       { label: "Journal Entries", path: "/accounting/journals", icon: FileText, group: "General Ledger" },
       { label: "General Ledger", path: "/accounting/ledger", icon: Receipt, group: "General Ledger" },
       { label: "Trial Balance", path: "/accounting/trial-balance", icon: FileText, group: "General Ledger" },
+      { label: "Bookkeeping Agent", path: "/accounting/bookkeeper", icon: Sparkles, group: "General Ledger" },
       { label: "Statement Mapping", path: "/accounting/statement-mapping", icon: FileText, group: "General Ledger" },
       { label: "Receive Payment", path: "/accounting/receive-payment", icon: CreditCard, group: "Receivables" },
       { label: "Credit Notes", path: "/accounting/credit-notes", icon: Receipt, group: "Receivables" },
@@ -118,6 +116,8 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
       { label: "Petty Cash", path: "/banking/petty-cash", icon: Coins, group: "Payments" },
       { label: "Replenishments", path: "/banking/petty-cash/replenishments", icon: RefreshCw, group: "Payments" },
       { label: "Petty Cash Imports", path: "/banking/petty-cash/imports", icon: FileSpreadsheet, group: "Payments" },
+      { label: "Petty Cash Counts", path: "/banking/petty-cash/counts", icon: ClipboardList, group: "Payments" },
+      { label: "Recurring Checks", path: "/banking/recurring-checks", icon: RefreshCw, group: "Payments" },
       { label: "PC Account Types", path: "/banking/petty-cash/account-types", icon: Wand2, group: "Payments" },
       { label: "Petty Cash Suspense", path: "/banking/petty-cash/suspense", icon: HelpCircle, group: "Exceptions" },
     ],
@@ -153,27 +153,6 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
       { label: "Expense Tracker", path: "/expenses/tracker", icon: Banknote },
     ],
   },
-  payroll: {
-    id: "payroll",
-    label: "Payroll",
-    icon: DollarSign,
-    color: "bg-[hsl(var(--info))]",
-    basePath: "/payroll",
-    sidebarItems: [
-      { label: "Dashboard", path: "/payroll/dashboard", icon: Activity, group: "Overview" },
-      { label: "Payroll Runs", path: "/payroll/runs", icon: DollarSign, group: "Pay Run" },
-      { label: "Recurring Pay", path: "/payroll/recurring", icon: DollarSign, group: "Pay Run" },
-      { label: "Liability Tracking", path: "/payroll/liabilities", icon: AlertTriangle, group: "Pay Run" },
-      { label: "Employees", path: "/payroll/employees", icon: UserCheck, group: "People" },
-      { label: "Loans & Advances", path: "/payroll/loans", icon: Banknote, group: "People" },
-      { label: "Gratuity", path: "/payroll/gratuity", icon: Landmark, group: "People" },
-      { label: "Attendance", path: "/payroll/attendance", icon: CalendarCheck, group: "Time & Attendance" },
-      { label: "Leave", path: "/payroll/leave", icon: CalendarOff, group: "Time & Attendance" },
-      { label: "Field Visits", path: "/payroll/field-visits", icon: MapPin, group: "Time & Attendance" },
-      { label: "Import Attendance", path: "/payroll/attendance-import", icon: Upload, group: "Time & Attendance" },
-      { label: "Device Linking", path: "/payroll/biometric-linking", icon: Fingerprint, group: "Time & Attendance" },
-    ],
-  },
   reports: {
     id: "reports",
     label: "Reports",
@@ -183,10 +162,11 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
     sidebarItems: [
       { label: "Financial Reports", path: "/reports/financial", icon: BarChart3, group: "Analysis" },
       { label: "Financial Analyst", path: "/reports/analyst", icon: Sparkles, group: "Analysis" },
+      { label: "Anomaly Detection", path: "/reports/anomalies", icon: AlertTriangle, group: "Analysis" },
       { label: "Asset Schedule", path: "/reports/financial?report=fixed-asset-schedule", icon: Warehouse, group: "Analysis" },
       { label: "Budgets", path: "/reports/budgets", icon: TrendingUp, group: "Planning" },
       { label: "Forecasting", path: "/reports/forecasting", icon: TrendingUp, group: "Planning" },
-      { label: "Tax Center", path: "/tax", icon: Landmark, group: "Compliance" },
+      { label: "Tax Center", path: "/reports/tax", icon: Landmark, group: "Compliance" },
       { label: "Data Exports", path: "/reports/exports", icon: FileArchive, group: "Compliance" },
     ],
   },
@@ -216,11 +196,31 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
       { label: "Users", path: "/settings/users", icon: Users, group: "Company" },
       { label: "Account Mapping", path: "/settings/account-mapping", icon: Settings, group: "Accounting Setup" },
       { label: "Posting Profiles", path: "/settings/posting-profiles", icon: Zap, group: "Accounting Setup" },
-      { label: "Payroll GL Mapping", path: "/settings/payroll-gl-mapping", icon: FileText, group: "Accounting Setup" },
       { label: "Tax Configuration", path: "/settings/tax", icon: Landmark, group: "Accounting Setup" },
       { label: "Classes & Locations", path: "/settings/classes-locations", icon: MapPin, group: "Accounting Setup" },
     ],
   },
+};
+
+/**
+ * Workspace-level pages that belong to no module. Deliberately NOT part of
+ * MODULE_CONFIGS: moduleIdForPath would then match them and open a sidebar of
+ * unrelated siblings. Handing this to ModuleLayout gives them the breadcrumb
+ * bar and the minimize/close buttons every module page already has, and
+ * nothing else.
+ */
+export const STANDALONE_PAGES: ModuleConfig = {
+  id: "workspace",
+  label: "Workspace",
+  icon: LayoutDashboard,
+  color: "bg-primary",
+  basePath: "/home",
+  standalone: true,
+  sidebarItems: [
+    { label: "Dashboard", path: "/dashboard", icon: LayoutDashboard },
+    { label: "Notifications", path: "/notifications", icon: Bell },
+    { label: "My Profile", path: "/profile", icon: User },
+  ],
 };
 
 export interface ModuleCard {
@@ -238,7 +238,6 @@ export const HOME_MODULES: ModuleCard[] = [
   { id: "banking", label: "Banking", description: "Bank reconciliation, payment vouchers & petty cash", icon: Landmark, color: "bg-secondary", path: "/banking" },
   { id: "sales", label: "Sales", description: "Invoices, products, taxes & customer billing", icon: ShoppingCart, color: "bg-[hsl(var(--success))]", path: "/sales" },
   { id: "expenses", label: "Expenses", description: "Track and manage business expenses", icon: Receipt, color: "bg-[hsl(var(--warning))]", path: "/expenses" },
-  { id: "payroll", label: "Payroll", description: "Process payroll, manage employees & pay schedules", icon: DollarSign, color: "bg-[hsl(var(--info))]", path: "/payroll" },
   { id: "reports", label: "Reports", description: "Financial reports, budgets & data exports", icon: BarChart3, color: "bg-[hsl(var(--chart-5))]", path: "/reports" },
   { id: "assets", label: "Fixed Assets", description: "Asset tracking, depreciation & disposal management", icon: Warehouse, color: "bg-[hsl(var(--chart-4))]", path: "/assets" },
   { id: "tenantAdmin", label: "Settings", description: "Users & system configuration", icon: Settings, color: "bg-muted-foreground", path: "/settings" },

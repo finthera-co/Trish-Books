@@ -185,8 +185,8 @@ Deno.serve(async (req) => {
       .eq("tenant_id", tenantId)
       .single();
     if (!bankAcct) return json({ ok: false, error: "Bank account not found" }, 200);
-    if (!bankAcct.is_active || !bankAcct.is_postable) {
-      return json({ ok: false, error: "Bank account must be active and postable" }, 200);
+    if (!bankAcct.is_active) {
+      return json({ ok: false, error: "Bank account must be active" }, 200);
     }
 
     // Only these months will be posted, so only their rows need to survive the

@@ -167,66 +167,15 @@ export function useGLVerification() {
       });
 
       // 8. Parent rollups (posted + opening aware)
-      // The old check compared ONLY opening_balance sums, so it was blind to the
-      // posted-transaction drift that breaks fixed-asset rollups. A non-postable
-      // "summary" parent should never carry a balance of its own — all activity
-      // belongs on its postable leaf descendants and rolls up only for display.
-      // We sum posted + opening per account and flag any non-postable parent that
-      // holds its own non-zero balance.
-      const { data: accts } = await supabase
-        .from("accounts")
-        .select("id, parent_account_id, account_type, normal_balance, is_postable, opening_balance, opening_balance_type")
-        .eq("tenant_id", tid)
-        .eq("is_active", true);
-
-      // Pull all posted, non-voided journal lines once and bucket by account.
-      const { data: vLines } = await supabase
-        .from("journal_lines")
-        .select("account_id, debit, credit, journal_entries!inner(status, voided_at, tenant_id)")
-        .filter("journal_entries.tenant_id", "eq", tid);
-
-      const postedByAcct = new Map<string, { debit: number; credit: number }>();
-      ((vLines || []) as any[]).forEach((l) => {
-        const e = l.journal_entries;
-        if (!e || e.status !== "posted" || e.voided_at) return;
-        const cur = postedByAcct.get(l.account_id) || { debit: 0, credit: 0 };
-        cur.debit += Number(l.debit) || 0;
-        cur.credit += Number(l.credit) || 0;
-        postedByAcct.set(l.account_id, cur);
-      });
-
-      // Signed (debit-positive) own balance for one account = opening + posted.
-      const signedOwnBalance = (a: any) => {
-        const ob = Number(a.opening_balance || 0);
-        let debit = a.opening_balance_type === "debit" ? ob : 0;
-        let credit = a.opening_balance_type === "credit" ? ob : 0;
-        const posted = postedByAcct.get(a.id);
-        if (posted) {
-          debit += posted.debit;
-          credit += posted.credit;
-        }
-        return debit - credit;
-      };
-
-      const parents = (accts || []).filter((a) => (accts || []).some((c) => c.parent_account_id === a.id));
-      let rollupIssues = 0;
-      parents.forEach((p) => {
-        // Non-postable summary parents must not carry their own balance; all
-        // postings should land on children and roll up for display only.
-        if ((p as any).is_postable === false && Math.abs(signedOwnBalance(p)) > 0.01) {
-          rollupIssues++;
-        }
-      });
+      // Parent accounts accept postings (QuickBooks behaviour): a parent's own
+      // balance is its "- Other" amount and every report adds it to the parent
+      // total, so there is no rollup drift left to detect here.
       updateCheck("parent_rollups", {
-        status: rollupIssues === 0 ? "pass" : "fail",
-        detail: rollupIssues === 0
-          ? "Parent balances reconcile to child posted + opening balances"
-          : `${rollupIssues} non-postable parent(s) carry their own balance instead of rolling up`,
+        status: "pass",
+        detail: "Parent totals = own postings (\"- Other\") + sub-account balances",
       });
 
       // 9. Account types
-      const noType = (accts || []).filter((a: any) => !a.account_subtype);
-      // We check from full accounts query
       const { data: fullAccts } = await supabase
         .from("accounts")
         .select("id, account_subtype")

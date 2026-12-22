@@ -11,11 +11,11 @@ import {
 import {
   Tooltip, TooltipContent, TooltipProvider, TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useBankReconciliations, useUndoReconciliation } from "@/hooks/useBankReconciliation";
+import { useBankReconciliations, useUndoReconciliation, useDiscardReconciliation } from "@/hooks/useBankReconciliation";
 import { formatCurrency } from "@/lib/currency";
 import ReconciliationSetup from "@/components/bank-reconciliation/ReconciliationSetup";
 import ReconciliationWorkspace from "@/components/bank-reconciliation/ReconciliationWorkspace";
-import { Landmark, Plus, RotateCcw, Eye, Search, CheckCircle2, Clock } from "lucide-react";
+import { Landmark, Plus, RotateCcw, Eye, Search, CheckCircle2, Clock, Trash2 } from "lucide-react";
 import { useMyPermissions } from "@/hooks/usePermissions";
 import { useSetHideSidebar } from "@/stores/useAppStore";
 import { formatDate } from "@/lib/format";
@@ -30,6 +30,7 @@ export default function BankReconciliation() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const { data: reconciliations, isLoading } = useBankReconciliations();
   const undoRecon = useUndoReconciliation();
+  const discardRecon = useDiscardReconciliation();
   const { canEdit: canEditBanking } = useMyPermissions();
   const setHideSidebar = useSetHideSidebar();
 
@@ -40,6 +41,17 @@ export default function BankReconciliation() {
   }, [view, setHideSidebar]);
 
   const list = reconciliations || [];
+
+  // Only the latest reconciliation per account can be undone (server-enforced;
+  // this just hides the button elsewhere). Discarded rows are not listed.
+  const latestByAccount = useMemo(() => {
+    const m = new Map<string, any>();
+    for (const r of list as any[]) {
+      const cur = m.get(r.bank_account_id);
+      if (!cur || r.statement_ending_date > cur.statement_ending_date) m.set(r.bank_account_id, r);
+    }
+    return m;
+  }, [list]);
 
   const stats = useMemo(() => {
     const reconciled = list.filter((r: any) => r.status === "reconciled").length;
@@ -181,6 +193,7 @@ export default function BankReconciliation() {
                 ) : (
                   filtered.map((r: any) => {
                     const isReconciled = r.status === "reconciled";
+                    const canUndo = isReconciled && latestByAccount.get(r.bank_account_id)?.id === r.id;
                     const diff = Number(r.difference || 0);
                     return (
                       <TableRow key={r.id} className="border-border/60">
@@ -230,7 +243,37 @@ export default function BankReconciliation() {
                               </TooltipTrigger>
                               <TooltipContent>Open</TooltipContent>
                             </Tooltip>
-                            {isReconciled && canEditBanking("banking") && (
+                            {!isReconciled && canEditBanking("banking") && (
+                              <AlertDialog>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <AlertDialogTrigger asChild>
+                                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10">
+                                        <Trash2 className="w-4 h-4" />
+                                      </Button>
+                                    </AlertDialogTrigger>
+                                  </TooltipTrigger>
+                                  <TooltipContent>Discard reconciliation</TooltipContent>
+                                </Tooltip>
+                                <AlertDialogContent>
+                                  <AlertDialogHeader>
+                                    <AlertDialogTitle>Discard this reconciliation?</AlertDialogTitle>
+                                    <AlertDialogDescription>
+                                      Its cleared marks and imported statement lines are removed so you can start again.
+                                      Adjustment journal entries already posted stay in the ledger; void them separately if needed.
+                                      The discard is recorded in the audit trail.
+                                    </AlertDialogDescription>
+                                  </AlertDialogHeader>
+                                  <AlertDialogFooter>
+                                    <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                    <AlertDialogAction onClick={() => discardRecon.mutate(r.id)}>
+                                      Discard
+                                    </AlertDialogAction>
+                                  </AlertDialogFooter>
+                                </AlertDialogContent>
+                              </AlertDialog>
+                            )}
+                            {canUndo && canEditBanking("banking") && (
                               <AlertDialog>
                                 <Tooltip>
                                   <TooltipTrigger asChild>
@@ -246,7 +289,7 @@ export default function BankReconciliation() {
                                   <AlertDialogHeader>
                                     <AlertDialogTitle>Undo Reconciliation?</AlertDialogTitle>
                                     <AlertDialogDescription>
-                                      This will reopen the reconciliation and unmark all cleared transactions. This action will be logged in the audit trail.
+                                      This reopens the reconciliation, unmarks its cleared transactions and resets its matched statement lines. Only the latest reconciliation of an account can be undone. This is logged in the audit trail.
                                     </AlertDialogDescription>
                                   </AlertDialogHeader>
                                   <AlertDialogFooter>

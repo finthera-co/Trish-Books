@@ -99,7 +99,7 @@ export default function NotificationBell({ seeAllLink }: { seeAllLink?: string }
         <button className="relative p-2 rounded-md hover:bg-accent transition-colors">
           <Bell className="w-6 h-6 text-amber-500" />
           {unreadCount > 0 && (
-            <span className="absolute -top-0.5 -right-0.5 w-4.5 h-4.5 min-w-[18px] bg-destructive text-destructive-foreground text-[10px] font-bold rounded-full flex items-center justify-center leading-none">
+            <span className="absolute top-0 right-0 h-[18px] min-w-[18px] px-1 bg-destructive text-destructive-foreground text-[11px] font-semibold tabular-nums rounded-full ring-2 ring-background flex items-center justify-center leading-none antialiased pointer-events-none select-none">
               {unreadCount > 9 ? "9+" : unreadCount}
             </span>
           )}
