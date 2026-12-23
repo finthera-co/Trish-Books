@@ -25,12 +25,26 @@ function humanizePcError(raw: string): string {
     return "The voucher has no valid line amounts.";
   if (msg.includes("PC_LOCKED"))
     return "This document is posted and can't be changed. Reverse it instead.";
-  if (msg.includes("ALREADY_REVERSED"))
-    return "This voucher's journal entry has already been reversed or voided.";
   if (msg.includes("INVALID_DATE"))
-    return "The reversal date can't be earlier than the voucher's posting date.";
+    return "The reversal date can't be earlier than the original posting date.";
   if (msg.includes("CONCURRENT_CHANGE"))
     return "Someone changed this document while it was being posted. Refresh and try again.";
+  if (msg.includes("NOT_AUTHORIZED") || msg.includes("row-level security"))
+    return "You need edit access to Banking to change petty cash.";
+  if (msg.includes("SAME_APPROVER"))
+    return "This fund needs a different person to approve the vouchers you prepared.";
+  if (msg.includes("PC_ADMIN_ONLY"))
+    return "Only an admin can do this.";
+  if (msg.includes("OPENING_EXISTS"))
+    return "This fund already has an opening float. Reverse that journal entry first to change it.";
+  if (msg.includes("OBE_NOT_FOUND"))
+    return "No Opening Balance Equity account (3900) exists for this company.";
+  if (msg.includes("SAME_FUND"))
+    return "Source and target funds must differ.";
+  if (msg.includes("FUND_INACTIVE"))
+    return "The target fund is inactive.";
+  if (msg.includes("ALREADY_REVERSED"))
+    return "This document's journal entry has already been reversed or voided.";
   return msg.replace(/^[A-Z_]+:\s*/, ""); // strip the code prefix as a fallback
 }
 
@@ -131,7 +145,7 @@ export function usePCVoucher(id?: string) {
     queryFn: async () => {
       const { data, error } = await supabase
         .from("petty_cash_vouchers")
-        .select("*, petty_cash_accounts(account_name, account_id, float_amount), prepared_user:prepared_by(first_name, last_name), authorized_user:authorized_by(first_name, last_name)")
+        .select("*, petty_cash_accounts(account_name, account_id, float_amount, require_separate_approver), prepared_user:prepared_by(first_name, last_name), authorized_user:authorized_by(first_name, last_name), approved_user:approved_by(first_name, last_name)")
         .eq("id", id!)
         .single();
       if (error) throw error;
@@ -347,14 +361,8 @@ export function useUpdateVoucherReceipts() {
 // SUM(debit - credit) over posted journal lines on the fund's GL account, which
 // is what the posting RPCs check against inside their own transaction. Doing
 // the same sum a second time in the browser would eventually disagree with it —
-// silently — so there is deliberately no client-side fallback.
-async function getRemainingCash(pcAccountId: string): Promise<number> {
-  const { data, error } = await supabase.rpc("get_petty_cash_balance", {
-    p_petty_cash_account_id: pcAccountId,
-  });
-  if (error) throw error;
-  return Number(data ?? 0);
-}
+// silently — so there is deliberately no client-side fallback, and every balance
+// check happens inside the posting RPCs.
 
 export type PCBalanceSummary = {
   float_amount: number;
@@ -431,9 +439,10 @@ export function usePCLedger(pcAccountId?: string) {
 }
 
 // ─── PC → PC Transfer (Dr Target / Cr Source) ───
+// post_pc_transfer locks both funds (in id order), checks the source balance and
+// posts the entry in one transaction.
 export function useTransferPettyCash() {
   const qc = useQueryClient();
-  const { appUser } = useAuth();
   return useMutation({
     mutationFn: async (input: {
       from_pc_account_id: string;
@@ -448,52 +457,15 @@ export function useTransferPettyCash() {
       if (!input.amount || input.amount <= 0) {
         throw new Error("Transfer amount must be greater than zero");
       }
-
-      // Resolve underlying COA accounts
-      const { data: pcAccounts, error: pcErr } = await supabase
-        .from("petty_cash_accounts")
-        .select("id, account_id, account_name, float_amount")
-        .in("id", [input.from_pc_account_id, input.to_pc_account_id]);
-      if (pcErr) throw pcErr;
-
-      const fromPC = pcAccounts?.find((a) => a.id === input.from_pc_account_id);
-      const toPC = pcAccounts?.find((a) => a.id === input.to_pc_account_id);
-      if (!fromPC?.account_id || !toPC?.account_id) {
-        throw new Error("Petty cash accounts not properly linked to COA");
-      }
-
-      // Insufficient-funds guard against ledger balance
-      const sourceBalance = await getRemainingCash(input.from_pc_account_id);
-      if (sourceBalance < input.amount) {
-        throw new Error(
-          `Insufficient funds in ${fromPC.account_name}. Available: ${sourceBalance.toFixed(2)}`,
-        );
-      }
-
-      // Create posted journal entry
-      const { data: je, error: jeErr } = await supabase
-        .from("journal_entries")
-        .insert({
-          tenant_id: appUser!.tenant_id,
-          description: input.memo || `Petty Cash Transfer: ${fromPC.account_name} → ${toPC.account_name}`,
-          entry_date: input.date,
-          status: "posted",
-          is_system_generated: true,
-          entry_type: "petty_cash_transfer",
-          reference: `PCT-${Date.now()}`,
-          cash_flow_category: "internal_transfer",
-        })
-        .select()
-        .single();
-      if (jeErr) throw jeErr;
-
-      const { error: jlErr } = await supabase.from("journal_lines").insert([
-        { journal_entry_id: je.id, account_id: toPC.account_id, debit: input.amount, credit: 0 },
-        { journal_entry_id: je.id, account_id: fromPC.account_id, debit: 0, credit: input.amount },
-      ]);
-      if (jlErr) throw jlErr;
-
-      return je;
+      const { data, error } = await supabase.rpc("post_pc_transfer" as any, {
+        p_from: input.from_pc_account_id,
+        p_to: input.to_pc_account_id,
+        p_amount: input.amount,
+        p_date: input.date,
+        p_memo: input.memo || null,
+      });
+      if (error) throw new Error(humanizePcError(error.message));
+      return data as unknown as string;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["pc_balance"] });
@@ -501,6 +473,56 @@ export function useTransferPettyCash() {
       qc.invalidateQueries({ queryKey: ["journal_entries"] });
       qc.invalidateQueries({ queryKey: ["period_account_movements"] });
       toast.success("Petty cash transfer posted");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+// ─── Opening float (Dr fund / Cr Opening Balance Equity, admin only) ───
+// For a fund whose float existed before its history was entered (e.g. an imported
+// year of vouchers with no funding). One live opening per fund.
+export function usePostOpeningFloat() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { pc_account_id: string; amount: number; date: string; reason?: string }) => {
+      if (!(input.amount > 0)) throw new Error("Amount must be greater than zero");
+      const { data, error } = await supabase.rpc("post_pc_opening_float" as any, {
+        p_pc_account_id: input.pc_account_id,
+        p_amount: input.amount,
+        p_date: input.date,
+        p_reason: input.reason || null,
+      });
+      if (error) throw new Error(humanizePcError(error.message));
+      return data as unknown as string;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["pc_balance"] });
+      qc.invalidateQueries({ queryKey: ["pc_ledger"] });
+      qc.invalidateQueries({ queryKey: ["journal_entries"] });
+      qc.invalidateQueries({ queryKey: ["period_account_movements"] });
+      toast.success("Opening float posted");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+// ─── Fund settings: separate approver (admin only, enforced by trg_pc_guard) ───
+export function useSetSeparateApprover() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, required }: { id: string; required: boolean }) => {
+      const { data, error } = await supabase
+        .from("petty_cash_accounts")
+        .update({ require_separate_approver: required } as any)
+        .eq("id", id)
+        .select("id");
+      if (error) throw new Error(humanizePcError(error.message));
+      if (!data?.length) throw new Error("Fund not found or you don't have access to it");
+    },
+    onSuccess: (_, { required }) => {
+      qc.invalidateQueries({ queryKey: ["pc_accounts"] });
+      qc.invalidateQueries({ queryKey: ["pc_voucher"] });
+      toast.success(required ? "Vouchers now need a different approver" : "Preparers may approve their own vouchers");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -712,6 +734,34 @@ export function usePostImprestReplenishment() {
 }
 
 // ─── Users list for authorized_by ───
+// ─── Reverse a posted top-up / imprest replenishment (reverse_pcr) ───
+// Mirrors the posted entry, links reversed_by, and un-reimburses the vouchers an
+// imprest replenishment covered. Refused if it would leave the fund below zero.
+export function useReverseReplenishment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (replenishmentId: string) => {
+      const { data, error } = await supabase.rpc("reverse_pcr" as any, {
+        p_replenishment_id: replenishmentId,
+        p_date: format(new Date(), "yyyy-MM-dd"),
+      });
+      if (error) throw new Error(humanizePcError(error.message));
+      return data as unknown as string;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["pc_replenishments"] });
+      qc.invalidateQueries({ queryKey: ["pc_unreimbursed"] });
+      qc.invalidateQueries({ queryKey: ["pc_vouchers"] });
+      qc.invalidateQueries({ queryKey: ["pc_balance"] });
+      qc.invalidateQueries({ queryKey: ["pc_ledger"] });
+      qc.invalidateQueries({ queryKey: ["journal_entries"] });
+      qc.invalidateQueries({ queryKey: ["period_account_movements"] });
+      toast.success("Replenishment reversed — correcting journal entry created");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
 export function useTenantUsers() {
   return useQuery({
     queryKey: ["tenant_users"],

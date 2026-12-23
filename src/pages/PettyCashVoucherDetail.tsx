@@ -18,6 +18,8 @@ import {
 } from "@/hooks/usePettyCash";
 import { useMyPermissions } from "@/hooks/usePermissions";
 import { usePageTitle } from "@/hooks/usePageTitle";
+import { useAuth } from "@/contexts/AuthContext";
+import { formatDateTime } from "@/lib/format";
 import { toast } from "sonner";
 
 const statusConfig: Record<string, { color: string; icon: any }> = {
@@ -40,6 +42,7 @@ export default function PettyCashVoucherDetail() {
   const { canEdit } = useMyPermissions();
   const { data: company } = useCompanyProfile();
   const canManage = canEdit("banking");
+  const { appUser } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   usePageTitle(voucher?.voucher_number);
@@ -93,6 +96,11 @@ export default function PettyCashVoucherDetail() {
     u ? [u.first_name, u.last_name].filter(Boolean).join(" ").trim() || null : null;
   const preparedName = fullName((voucher as any).prepared_user);
   const authorizedName = fullName((voucher as any).authorized_user);
+  const approvedName = fullName((voucher as any).approved_user);
+  // Mirrors post_pcv's SAME_APPROVER rule so the button explains itself.
+  const needsOtherApprover =
+    !!(voucher as any).petty_cash_accounts?.require_separate_approver &&
+    !!appUser?.id && (voucher as any).prepared_by === appUser.id;
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
@@ -121,7 +129,7 @@ export default function PettyCashVoucherDetail() {
             voucherNumber: voucher.voucher_number,
             date: voucher.date,
             paidTo: voucher.paid_to,
-            fundName: voucher.petty_cash_accounts?.account_name,
+            fundName: (voucher as any).petty_cash_accounts?.account_name,
             status: voucher.status,
             totalAmount: Number(voucher.total_amount) || 0,
             preparedBy: preparedName,
@@ -140,6 +148,13 @@ export default function PettyCashVoucherDetail() {
           company={company}
         />
       </div>
+
+      {voucher.approved_at && (
+        <p className="text-sm text-muted-foreground print:hidden">
+          Approved{approvedName ? <> by <span className="font-medium text-foreground">{approvedName}</span></> : null}
+          {" · "}{formatDateTime(voucher.approved_at)}
+        </p>
+      )}
 
       {voucher.journal_entry_id && (
         <div className="print:hidden">
@@ -214,8 +229,12 @@ export default function PettyCashVoucherDetail() {
               <Button variant="destructive" onClick={() => handleStatusChange("rejected")} disabled={updateStatus.isPending}>
                 <XCircle className="w-4 h-4 mr-1" /> Reject
               </Button>
-              <Button onClick={() => handleStatusChange("approved")} disabled={updateStatus.isPending}>
-                <CheckCircle className="w-4 h-4 mr-1" /> Approve & Post
+              <Button
+                onClick={() => handleStatusChange("approved")}
+                disabled={updateStatus.isPending || needsOtherApprover}
+                title={needsOtherApprover ? "This fund needs a different person to approve the vouchers you prepared" : undefined}
+              >
+                <CheckCircle className="w-4 h-4 mr-1" /> {needsOtherApprover ? "Needs another approver" : "Approve & Post"}
               </Button>
             </>
           )}

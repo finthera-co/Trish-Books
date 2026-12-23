@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowLeft, Calculator, CheckCircle2, FileText } from "lucide-react";
+import { ArrowLeft, Calculator, CheckCircle2, FileText, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -9,7 +9,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { usePettyCashAccounts, usePCBalance } from "@/hooks/usePettyCash";
-import { useCreatePCCount, usePostPCCount, usePCCount } from "@/hooks/usePettyCashCount";
+import { useCreatePCCount, usePostPCCount, usePCCount, useReversePCCount } from "@/hooks/usePettyCashCount";
+import { useMyPermissions } from "@/hooks/usePermissions";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCurrency } from "@/lib/currency";
 import { formatDate } from "@/lib/format";
@@ -48,6 +49,9 @@ function ExistingCountView({ id }: { id: string }) {
   const navigate = useNavigate();
   const { data: count, isLoading } = usePCCount(id);
   const postCount = usePostPCCount();
+  const reverseCount = useReversePCCount();
+  const { canEdit } = useMyPermissions();
+  const canManage = canEdit("banking");
 
   if (isLoading) return <p className="text-center py-8 text-muted-foreground">Loading count…</p>;
   if (!count) return <p className="text-center py-8 text-muted-foreground">Count not found.</p>;
@@ -72,10 +76,23 @@ function ExistingCountView({ id }: { id: string }) {
             </p>
           </div>
         </div>
-        {isDraft && (
+        {canManage && isDraft && (
           <Button onClick={() => postCount.mutate(id)} disabled={postCount.isPending}>
             <CheckCircle2 className="w-4 h-4 mr-2" />
             {postCount.isPending ? "Posting…" : "Post Count"}
+          </Button>
+        )}
+        {canManage && count.status === "posted" && (
+          <Button
+            variant="destructive"
+            disabled={reverseCount.isPending}
+            onClick={() => {
+              if (!confirm("Reverse this cash count? Its variance entry (if any) will be reversed with a correcting journal entry.")) return;
+              reverseCount.mutate(id);
+            }}
+          >
+            <RotateCcw className="w-4 h-4 mr-2" />
+            {reverseCount.isPending ? "Reversing…" : "Reverse Count"}
           </Button>
         )}
       </div>
@@ -103,7 +120,7 @@ function ExistingCountView({ id }: { id: string }) {
       {count.journal_entry_id && (
         <Button
           variant="outline"
-          onClick={() => navigate(`/accounting/journal-entries/${count.journal_entry_id}`)}
+          onClick={() => navigate(`/accounting/journals/${count.journal_entry_id}`)}
         >
           <FileText className="w-4 h-4 mr-2" /> View variance journal entry
         </Button>

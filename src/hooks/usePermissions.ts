@@ -113,8 +113,10 @@ export function useMyPermissions() {
   const canView = (moduleName: string) => getPermission(moduleName) !== "no_access";
   const canEdit = (moduleName: string) => ["full_access", "create_edit"].includes(getPermission(moduleName));
   const canDelete = (moduleName: string) => getPermission(moduleName) === "full_access";
+  // Same role list as the server's pc_is_admin() / can_write_banking().
+  const isAdmin = !!appUser && FULL_ACCESS_ROLES.includes(appUser.role_name);
 
-  return { getPermission, canView, canEdit, canDelete, permissions };
+  return { getPermission, canView, canEdit, canDelete, isAdmin, permissions };
 }
 
 /**

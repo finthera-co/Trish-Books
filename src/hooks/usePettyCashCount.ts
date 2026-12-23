@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import { formatCurrency } from "@/lib/currency";
+import { format } from "date-fns";
 
 export interface PCCountDenominationInput {
   denomination: number;
@@ -18,7 +19,15 @@ function humanizeCountError(raw: string): string {
   if (msg.includes("PERIOD_LOCKED"))
     return "The count date falls in a closed fiscal period. Reopen it or change the date.";
   if (msg.includes("INVALID_STATE"))
-    return "This count has already been posted.";
+    return "This count is not in a state that allows this (already posted or reversed).";
+  if (msg.includes("NOT_AUTHORIZED") || msg.includes("row-level security"))
+    return "You need edit access to Banking to change petty cash.";
+  if (msg.includes("INSUFFICIENT_FUNDS"))
+    return "Reversing this count would leave the fund holding less than nothing.";
+  if (msg.includes("ALREADY_REVERSED"))
+    return "This count's variance entry has already been reversed or voided.";
+  if (msg.includes("INVALID_DATE"))
+    return "The reversal date can't be earlier than the count date.";
   if (msg.includes("PC_ACCOUNT_NOT_LINKED"))
     return "This petty cash fund is not linked to a general-ledger account.";
   return msg.replace(/^[A-Z_]+:\s*/, "");
@@ -161,6 +170,30 @@ export function usePostPCCount() {
         const label = variance > 0 ? "overage" : "shortage";
         toast.success(`Count posted — ${label} of ${formatCurrency(Math.abs(variance))} recorded`);
       }
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+}
+
+// ─── Reverse a posted count (reverse_pc_count) ───
+// Mirrors the variance entry (if any), links reversed_by, marks the count reversed.
+export function useReversePCCount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (countId: string) => {
+      const { error } = await supabase.rpc("reverse_pc_count" as any, {
+        p_count_id: countId,
+        p_date: format(new Date(), "yyyy-MM-dd"),
+      });
+      if (error) throw new Error(humanizeCountError(error.message));
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["pc_counts"] });
+      qc.invalidateQueries({ queryKey: ["pc_count"] });
+      qc.invalidateQueries({ queryKey: ["pc_balance"] });
+      qc.invalidateQueries({ queryKey: ["pc_ledger"] });
+      qc.invalidateQueries({ queryKey: ["journal_entries"] });
+      toast.success("Count reversed");
     },
     onError: (e: Error) => toast.error(e.message),
   });

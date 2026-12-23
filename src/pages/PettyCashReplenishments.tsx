@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
-import { CheckCircle, Wallet } from "lucide-react";
+import { CheckCircle, RotateCcw, Wallet } from "lucide-react";
+import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +14,7 @@ import {
   usePCBalance,
   useUnreimbursedVouchers,
   usePostImprestReplenishment,
+  useReverseReplenishment,
 } from "@/hooks/usePettyCash";
 import { useMyPermissions } from "@/hooks/usePermissions";
 import { PCFundDialog } from "@/components/petty-cash/PCFundDialog";
@@ -23,7 +25,8 @@ import { formatDate } from "@/lib/format";
 export default function PettyCashReplenishments() {
   const [pcAccountId, setPcAccountId] = useState("");
   const [bankAccountId, setBankAccountId] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  // Local calendar day (toISOString is a day behind east of UTC before ~05:30).
+  const [date, setDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   const [showPartial, setShowPartial] = useState(false);
 
@@ -33,6 +36,7 @@ export default function PettyCashReplenishments() {
   const { data: balance } = usePCBalance(pcAccountId || undefined);
   const { data: vouchers } = useUnreimbursedVouchers(pcAccountId || undefined);
   const postImprest = usePostImprestReplenishment();
+  const reverseRepl = useReverseReplenishment();
   const { canEdit } = useMyPermissions();
 
   const account = pcAccounts?.find((a) => a.id === pcAccountId);
@@ -250,6 +254,7 @@ export default function PettyCashReplenishments() {
                   <th className="text-right">Amount</th>
                   <th className="text-right">Vouchers Reimbursed</th>
                   <th>Status</th>
+                  {canEdit("banking") && <th className="w-10"></th>}
                 </tr>
               </thead>
               <tbody>
@@ -262,8 +267,32 @@ export default function PettyCashReplenishments() {
                     <td className="text-right font-medium">{formatCurrency(r.amount)}</td>
                     <td className="text-right">{r.reimbursed?.[0]?.count ?? 0}</td>
                     <td>
-                      <Badge variant={r.status === "approved" ? "default" : "secondary"}>{r.status}</Badge>
+                      <Badge
+                        variant={r.status === "approved" ? "default" : "secondary"}
+                        className={r.status === "reversed" ? "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400" : undefined}
+                      >
+                        {r.status}
+                      </Badge>
                     </td>
+                    {canEdit("banking") && (
+                      <td>
+                        {r.status === "approved" && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8"
+                            title="Reverse this replenishment"
+                            disabled={reverseRepl.isPending}
+                            onClick={() => {
+                              if (!confirm(`Reverse ${r.replenishment_number}? The cash goes back to the bank account and any vouchers it reimbursed become unreimbursed again.`)) return;
+                              reverseRepl.mutate(r.id);
+                            }}
+                          >
+                            <RotateCcw className="w-4 h-4 text-destructive" />
+                          </Button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

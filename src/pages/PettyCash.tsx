@@ -1,12 +1,13 @@
 import { useState } from "react";
-import { Plus, FileText, RefreshCw, Wallet, Banknote } from "lucide-react";
+import { Plus, FileText, RefreshCw, Wallet, Banknote, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { usePettyCashAccounts, useCreatePCAccount, useCashAccounts, usePCBalance } from "@/hooks/usePettyCash";
+import { usePettyCashAccounts, useCreatePCAccount, useCashAccounts, usePCBalance, useSetSeparateApprover } from "@/hooks/usePettyCash";
+import { Switch } from "@/components/ui/switch";
 import { ReimbursementBadge } from "@/components/petty-cash/ReimbursementBadge";
 import { useMyPermissions } from "@/hooks/usePermissions";
 import { formatCurrency } from "@/lib/currency";
@@ -14,6 +15,7 @@ import { useNavigate } from "react-router-dom";
 import { PCTransferDialog } from "@/components/petty-cash/PCTransferDialog";
 import { PCImportDialog } from "@/components/petty-cash/PCImportDialog";
 import { PCFundDialog } from "@/components/petty-cash/PCFundDialog";
+import { PCOpeningFloatDialog } from "@/components/petty-cash/PCOpeningFloatDialog";
 
 /** How many vouchers "Recent" means before you ask for the rest. */
 const RECENT_LIMIT = 15;
@@ -134,7 +136,11 @@ export default function PettyCash() {
 function PCAccountCard({ account }: { account: any }) {
   const { data: balance } = usePCBalance(account.id);
   const navigate = useNavigate();
-  const replenishNeeded = Math.max(0, Number(account.float_amount || 0) - Number(balance?.remaining || 0));
+  const { canEdit, isAdmin } = useMyPermissions();
+  const setSeparateApprover = useSetSeparateApprover();
+  const remaining = Number(balance?.remaining || 0);
+  const replenishNeeded = Math.max(0, Number(account.float_amount || 0) - remaining);
+  const isNegative = remaining < 0;
 
   return (
     <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={() => navigate(`/banking/petty-cash/${account.id}/ledger`)}>
@@ -155,9 +161,9 @@ function PCAccountCard({ account }: { account: any }) {
         </div>
         <div className="flex justify-between text-sm">
           <span className="text-muted-foreground">Remaining:</span>
-          <span className="font-semibold text-success">{formatCurrency(balance?.remaining || 0)}</span>
+          <span className={`font-semibold ${isNegative ? "text-destructive" : "text-success"}`}>{formatCurrency(remaining)}</span>
         </div>
-        {replenishNeeded > 0 && (
+        {replenishNeeded > 0 && !isNegative && (
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Replenish:</span>
             <span className="font-medium text-warning">{formatCurrency(replenishNeeded)}</span>
@@ -166,7 +172,35 @@ function PCAccountCard({ account }: { account: any }) {
         <Badge variant={account.is_active ? "default" : "secondary"} className="mt-1">
           {account.is_active ? "Active" : "Inactive"}
         </Badge>
-        {Number(balance?.remaining || 0) <= 0 && (
+
+        {isNegative ? (
+          <div onClick={(e) => e.stopPropagation()} className="rounded-md border border-destructive/40 bg-destructive/5 p-3 space-y-2">
+            <p className="text-xs text-destructive flex gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+              <span>
+                The books show less than no cash in this fund. Its opening float or bank top-ups were
+                probably never recorded. New vouchers can't be approved until this is fixed.
+              </span>
+            </p>
+            {isAdmin && (
+              <PCOpeningFloatDialog
+                pcAccountId={account.id}
+                fundName={account.account_name}
+                trigger={<Button size="sm" variant="outline" className="w-full">Post opening float</Button>}
+              />
+            )}
+            {canEdit("banking") && (
+              <PCFundDialog
+                defaultPcAccountId={account.id}
+                trigger={
+                  <Button size="sm" variant="ghost" className="w-full">
+                    <Banknote className="w-4 h-4 mr-1" /> Record a bank top-up
+                  </Button>
+                }
+              />
+            )}
+          </div>
+        ) : remaining === 0 && canEdit("banking") ? (
           <div onClick={(e) => e.stopPropagation()}>
             <p className="text-xs text-warning mb-2">
               This fund holds no cash yet — vouchers can't be approved until it's funded.
@@ -180,6 +214,20 @@ function PCAccountCard({ account }: { account: any }) {
               }
             />
           </div>
+        ) : null}
+
+        {isAdmin && (
+          <label
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center justify-between gap-2 pt-2 border-t text-xs text-muted-foreground cursor-pointer"
+          >
+            <span>Require a different approver</span>
+            <Switch
+              checked={!!account.require_separate_approver}
+              disabled={setSeparateApprover.isPending}
+              onCheckedChange={(v) => setSeparateApprover.mutate({ id: account.id, required: v })}
+            />
+          </label>
         )}
       </CardContent>
     </Card>

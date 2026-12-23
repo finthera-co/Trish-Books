@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Banknote } from "lucide-react";
+import { format } from "date-fns";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,7 +27,7 @@ export function PCFundDialog({ defaultPcAccountId, trigger }: Props) {
   const [pcAccountId, setPcAccountId] = useState(defaultPcAccountId || "");
   const [bankAccountId, setBankAccountId] = useState("");
   const [amount, setAmount] = useState<number>(0);
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(format(new Date(), "yyyy-MM-dd"));
 
   const { data: pcAccounts } = usePettyCashAccounts();
   const { data: bankAccounts } = useBankAccounts();
@@ -42,7 +43,7 @@ export function PCFundDialog({ defaultPcAccountId, trigger }: Props) {
     setPcAccountId(defaultPcAccountId || "");
     setBankAccountId("");
     setAmount(0);
-    setDate(new Date().toISOString().slice(0, 10));
+    setDate(format(new Date(), "yyyy-MM-dd"));
   };
 
   const handleSubmit = () => {
