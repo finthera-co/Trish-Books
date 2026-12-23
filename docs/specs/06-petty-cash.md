@@ -22,10 +22,18 @@ Import: `post_petty_cash_import_batch`, `discard_…`, `revert_…`, `resolve_pe
 `rectify_petty_cash_import_line`, `reclassify_petty_cash_suspense_lines`, `suggest_petty_cash_account` (advisory),
 `create_petty_cash_expense_account` (refuses duplicate names), `petty_cash_account_type_registry`.
 Trigger `trg_validate_pc_account_map` blocks unpostable mappings.
+`reverse_pcv(voucher, date?, reason?)` reverses one approved voucher (manual or imported) atomically.
+`pc_assign_pcv_number(tenant, year)` hands out the next voucher number. Trigger `trg_pc_guard` →
+`pc_guard_direct_writes()` sits on vouchers, voucher lines, replenishments, counts and count denominations
+(see Invariants).
 
 ## Posting rules
-Voucher: Dr expense lines / Cr petty cash fund. Replenishment: Dr fund / Cr bank. Count variance: Dr/Cr over/short.
-Import suspense is Asset-typed.
+Voucher: Dr expense lines / Cr petty cash fund (`source_type='petty_cash_voucher'`, `source_id`=voucher). Replenishment:
+Dr fund / Cr bank. Count variance: Dr/Cr over/short. Import suspense is Asset-typed.
+Voucher reversal (`reverse_pcv`): a mirror of the posted entry's lines, `entry_type='petty_cash_reversal'`,
+`source_type='petty_cash_voucher_reversal'`, `source_id`=original entry, `reversal_of`=original. The original stays `posted` and
+gets `reversed_by`, following the platform reversal model. The reversal date defaults to today, must be on or after the
+original entry's date, and must fall in an open period. It writes an `audit_logs` row ("Petty Cash Voucher Reversed").
 
 ## Import design
 Sheet columns `Date | Voucher No. | Name | Description | Account Type | Debit | Credit`. Group key =
@@ -35,5 +43,38 @@ Bulk flag `app.pc_import_bulk` (keeps transaction sync, unlike the bank flag). C
 groups: ~2k rows/200 vouchers ≈ 2.4s. 2k single-line vouchers ≈ 17s (batch the inserts if it bites).
 Results grid keeps batch/tab/page in the URL and reads from staging tables.
 
+## Invariants & traps (2026-12-23, migration `20261223125914_petty_cash_hardening`)
+- **Posted documents are immutable through the API.** `trg_pc_guard` refuses (`PC_LOCKED`, SQLSTATE P0010) any direct
+  INSERT/UPDATE/DELETE that would create a posted document, change or delete a posted voucher, its lines, a posted
+  replenishment, a posted count or its denominations, or move a draft into `approved`/`reversed`. The one exception is
+  `receipt_urls` on a posted voucher. Allowed voucher statuses for direct writes: `draft`/`pending`/`rejected`.
+- The guard only polices `current_user IN ('authenticated','anon')`. SECURITY DEFINER RPCs (owner `postgres`) and
+  service-role edge fns pass through. **Keep `pc_guard_direct_writes` SECURITY INVOKER**: as definer, current_user would
+  always be its owner and the guard would silently stop guarding. A new RPC that writes these tables must be SECURITY DEFINER.
+- **Voucher numbers are assigned by the server.** On a direct INSERT the guard overwrites `voucher_number` with
+  `pc_assign_pcv_number`. That uses the import's locked serial `next_pcv_serial_block` / `pcv_serial_sequences`, so manual
+  and imported vouchers share one sequence, and the year comes from the voucher date. `generate_pcv_number` is only a
+  read-only preview for the form header, so show the number the insert returns. Counts and replenishments use
+  `pc_next_document_number` (`pc_document_counters`).
+- **Lock order: fund, then document, then journal entry.** `post_pcv`, `post_pcr`, `post_pc_count` and `reverse_pcv` read the
+  fund id, call `pc_locked_ledger_balance` (fund `FOR UPDATE`), then re-read the document `FOR UPDATE` and re-check its
+  status. Reading the status before the lock let two overlapping posts both pass. `post_imprest_replenishment` also locks
+  fund before vouchers. Keep that order in any new RPC, or it can deadlock.
+- `revert_petty_cash_import_batch` reverses only originals with `reversed_by IS NULL`, and sets `reversed_by`. A voucher
+  reversed on its own earlier is skipped, not reversed twice.
+- Reversing a voucher that was already reimbursed (`replenishment_id` set) is allowed. The fund then sits above its float,
+  and the next imprest replenishment reports `IMPREST_MISMATCH` until a count or adjustment resolves it.
+- `pc_locked_ledger_balance` sums `status='posted'` and ignores `voided_at`. Voided entries carry status `voided` in practice.
+
+## Tests
+`supabase/tests/petty_cash_*.sql` (probe harness, all roll back): run with
+`npx supabase db query --linked --file <file>`. `petty_cash_voucher_lifecycle.sql` (35 probes) covers numbering, the guard,
+post, the unique-source backstop, reversal, counts, and import revert after a single reversal. The double-post race needs two
+sessions and is not covered. Known stale as of 2026-12-23 (they fail the same way before and after the hardening):
+`petty_cash_import_posting` and `petty_cash_import_rectify_remainder` (fixture fund in tenant e5e960b0 is at −20.6M, so
+their fixed 20k float overdraws), and `petty_cash_import_resolver` row 14 (still expects a parent account to be
+unpostable, which changed on 2026-12-01).
+Vitest: `src/test/pettyCashImportParser.test.ts`, `src/test/pettyCashVoucherDocument.test.tsx`.
+
 ## Hooks / lib
-`usePettyCash`, `usePettyCashCount`, `usePettyCashImport` (900 L), `lib/pettyCashImportParser.ts`.
+`usePettyCash` (`useReverseVoucher` → `reverse_pcv` RPC; it never writes journals from the client), `usePettyCashCount`, `usePettyCashImport` (900 L), `lib/pettyCashImportParser.ts`.

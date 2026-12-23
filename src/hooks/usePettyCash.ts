@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
+import { format } from "date-fns";
 
 // Maps machine-readable RPC error codes (e.g. "INSUFFICIENT_FUNDS: available 100, required 250")
 // to friendly toast messages.
@@ -22,6 +23,14 @@ function humanizePcError(raw: string): string {
     return "This document has already been posted or is not in a draft state.";
   if (msg.includes("EMPTY_VOUCHER"))
     return "The voucher has no valid line amounts.";
+  if (msg.includes("PC_LOCKED"))
+    return "This document is posted and can't be changed. Reverse it instead.";
+  if (msg.includes("ALREADY_REVERSED"))
+    return "This voucher's journal entry has already been reversed or voided.";
+  if (msg.includes("INVALID_DATE"))
+    return "The reversal date can't be earlier than the voucher's posting date.";
+  if (msg.includes("CONCURRENT_CHANGE"))
+    return "Someone changed this document while it was being posted. Refresh and try again.";
   return msg.replace(/^[A-Z_]+:\s*/, ""); // strip the code prefix as a fallback
 }
 
@@ -213,14 +222,19 @@ export function useCreatePCVoucher() {
       const { error: lineErr } = await supabase
         .from("petty_cash_voucher_lines")
         .insert(lines);
-      if (lineErr) throw lineErr;
+      if (lineErr) {
+        // Don't leave an empty draft behind (drafts stay deletable under trg_pc_guard).
+        await supabase.from("petty_cash_vouchers").delete().eq("id", voucher.id);
+        throw lineErr;
+      }
 
       return voucher;
     },
-    onSuccess: () => {
+    onSuccess: (voucher) => {
       qc.invalidateQueries({ queryKey: ["pc_vouchers"] });
       qc.invalidateQueries({ queryKey: ["pcv_number"] });
-      toast.success("Voucher created");
+      // The number shown on the form is a preview; trg_pc_guard assigns the real one.
+      toast.success(`Voucher ${voucher.voucher_number} created`);
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -235,12 +249,15 @@ export function useUpdateVoucherStatus() {
         if (error) throw new Error(humanizePcError(error.message));
         return data;
       }
-      // Non-approval status changes (e.g. cancel) stay as a plain update
-      const { error } = await supabase
+      // Submit / reject / back-to-draft stay a plain update. The trg_pc_guard
+      // trigger refuses any change to a posted voucher (PC_LOCKED).
+      const { data, error } = await supabase
         .from("petty_cash_vouchers")
         .update({ status })
-        .eq("id", id);
-      if (error) throw error;
+        .eq("id", id)
+        .select("id");
+      if (error) throw new Error(humanizePcError(error.message));
+      if (!data?.length) throw new Error("Voucher not found or you don't have access to it");
     },
     onSuccess: (_, { status }) => {
       qc.invalidateQueries({ queryKey: ["pc_vouchers"] });
@@ -253,83 +270,28 @@ export function useUpdateVoucherStatus() {
 }
 
 // ─── Voucher Reversal ───
+// One server-side transaction (reverse_pcv): locks the fund and voucher, mirrors the
+// posted entry, links journal_entries.reversed_by, writes an audit row.
 export function useReverseVoucher() {
   const qc = useQueryClient();
-  const { appUser } = useAuth();
   return useMutation({
     mutationFn: async (voucherId: string) => {
-      // Fetch original voucher
-      const { data: voucher } = await supabase
-        .from("petty_cash_vouchers")
-        .select("*, petty_cash_accounts(account_id)")
-        .eq("id", voucherId)
-        .single();
-      if (!voucher) throw new Error("Voucher not found");
-      if (voucher.status !== "approved") throw new Error("Only approved vouchers can be reversed");
-      if (voucher.reversed_at) throw new Error("Voucher already reversed");
-
-      // Fetch original lines
-      const { data: lines } = await supabase
-        .from("petty_cash_voucher_lines")
-        .select("*")
-        .eq("voucher_id", voucherId);
-      if (!lines?.length) throw new Error("No voucher lines found");
-
-      // Create reversing journal entry (opposite of original)
-      const { data: je, error: jeErr } = await supabase
-        .from("journal_entries")
-        .insert({
-          tenant_id: appUser!.tenant_id,
-          description: `Reversal: Petty Cash Voucher ${voucher.voucher_number}`,
-          entry_date: new Date().toISOString().split("T")[0],
-          status: "posted",
-          is_system_generated: true,
-          entry_type: "petty_cash_reversal",
-          reference: `REV-${voucher.voucher_number}`,
-          reversal_of: voucher.journal_entry_id,
-          cash_flow_category: "operating",
-        })
-        .select()
-        .single();
-      if (jeErr) throw jeErr;
-
-      // Reverse: CR each expense, DR petty cash
-      const reversalLines = [
-        ...lines.map((l: any) => ({
-          journal_entry_id: je.id,
-          account_id: l.account_id,
-          debit: 0,
-          credit: Number(l.amount),
-        })),
-        {
-          journal_entry_id: je.id,
-          account_id: voucher.petty_cash_accounts?.account_id,
-          debit: Number(voucher.total_amount),
-          credit: 0,
-        },
-      ];
-
-      const { error: jlErr } = await supabase
-        .from("journal_lines")
-        .insert(reversalLines);
-      if (jlErr) throw jlErr;
-
-      // Mark original voucher as reversed
-      const { error } = await supabase
-        .from("petty_cash_vouchers")
-        .update({
-          reversed_at: new Date().toISOString(),
-          status: "reversed",
-        })
-        .eq("id", voucherId);
-      if (error) throw error;
-
-      return je;
+      const { data, error } = await supabase.rpc("reverse_pcv" as any, {
+        p_voucher_id: voucherId,
+        // The user's local calendar day, not UTC (a toISOString date is a day
+        // behind for the first hours of the day east of UTC).
+        p_date: format(new Date(), "yyyy-MM-dd"),
+      });
+      if (error) throw new Error(humanizePcError(error.message));
+      return data as unknown as string;
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["pc_vouchers"] });
       qc.invalidateQueries({ queryKey: ["pc_voucher"] });
       qc.invalidateQueries({ queryKey: ["pc_balance"] });
+      qc.invalidateQueries({ queryKey: ["pc_ledger"] });
+      qc.invalidateQueries({ queryKey: ["journal_entries"] });
+      qc.invalidateQueries({ queryKey: ["period_account_movements"] });
       toast.success("Voucher reversed — correcting journal entry created");
     },
     onError: (e: Error) => toast.error(e.message),

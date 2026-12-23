@@ -71,7 +71,8 @@
   `discardReversal(rev, orig?)` deletes the partial reversal and unlinks. RPCs (`void_supplier_bill`,
   `void_bill_payment`, `void_vendor_refund`, `void_tax_remittance`, `rpc_void_payroll_run`, `void_check`) set
   `reversed_by` instead of voiding. `void_bank_statement_batch`, `revalue_ar_fx`, the manual "Reverse" on Journal
-  Entries and petty-cash reversal already worked this way.
+  Entries and the petty-cash import revert already worked this way. Petty-cash voucher reversal (`reverse_pcv`) and the
+  import revert set `reversed_by` since 2026-12-23. Before that, the client-side voucher reversal and the revert left it null.
   The migration was applied with `supabase db query --file` (not `apply_migration`); it was recorded in
   `supabase_migrations.schema_migrations` by hand on 2026-12-21 (with the data fix), after checking its objects are live. Data fix `20261206200000_reversal_model_data_fix` (restores 13 voided+reversed
   invoice originals in 3 tenants) was applied 2026-12-06 the same way (approved): 13 restored with an `audit_logs` row
