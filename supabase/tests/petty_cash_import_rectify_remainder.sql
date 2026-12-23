@@ -9,11 +9,12 @@ DECLARE
   v_user   UUID := '44188d64-f979-4e85-939d-85743096cd74';
   v_jwt    TEXT := '{"sub":"17aaf884-a9c6-45b7-b6a3-de9d5268c329","role":"authenticated"}';
   v_gl UUID; v_obe UUID; v_susp UUID; v_batch UUID;
-  v_bad UUID; v_total UUID; v_p1 JSONB; v_p2 JSONB; v_err TEXT; v_bal NUMERIC; v_bal0 NUMERIC;
+  v_bad UUID; v_total UUID; v_p1 JSONB; v_p2 JSONB; v_err TEXT; v_bal NUMERIC; v_bal0 NUMERIC; v_adj NUMERIC;
 BEGIN
   SELECT account_id INTO v_gl FROM petty_cash_accounts WHERE id=v_fund;
-  -- The fund carries real tenant activity, so every balance assertion below is
-  -- a DELTA against wherever it happens to stand.
+  -- The fund carries real tenant activity (it has sat at -20M), and the import's
+  -- opening balance is the fund's all-time balance. The fixture float adjusts it to
+  -- exactly 100,000, so the posts fit whatever the tenant has done since.
   SELECT coalesce(sum(jl.debit - jl.credit), 0) INTO v_bal0
   FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id
   WHERE jl.account_id=v_gl AND je.status='posted' AND je.tenant_id=v_tenant;
@@ -24,9 +25,10 @@ BEGIN
   ON CONFLICT (tenant_id) DO UPDATE SET suspense_account_id=EXCLUDED.suspense_account_id;
   INSERT INTO journal_entries (id,tenant_id,entry_date,description,status,entry_type,is_system_generated,posted_at)
   VALUES ('66666666-6666-6666-6666-666666666666',v_tenant,'2024-01-01','float','posted','manual',true,now());
+  v_adj := 100000 - v_bal0;
   INSERT INTO journal_lines (journal_entry_id,tenant_id,account_id,debit,credit)
-  VALUES ('66666666-6666-6666-6666-666666666666',v_tenant,v_gl,100000,0),
-         ('66666666-6666-6666-6666-666666666666',v_tenant,v_obe,0,100000);
+  VALUES ('66666666-6666-6666-6666-666666666666',v_tenant,v_gl, greatest(v_adj,0), greatest(-v_adj,0)),
+         ('66666666-6666-6666-6666-666666666666',v_tenant,v_obe,greatest(-v_adj,0), greatest(v_adj,0));
 
   INSERT INTO petty_cash_import_batches
     (tenant_id,petty_cash_account_id,file_name,file_hash,date_format,row_count,imported_by,amount_mode,grouping_mode)
@@ -106,8 +108,8 @@ BEGIN
   INSERT INTO probe
   SELECT 'total vouchers for batch', '3', count(DISTINCT voucher_id)::text
   FROM petty_cash_import_lines WHERE batch_id=v_batch AND voucher_id IS NOT NULL;
-  INSERT INTO probe VALUES ('fund moved by float less spend',
-    '98450.00', (v_bal - v_bal0)::text);
+  INSERT INTO probe VALUES ('fund = 100,000 float less spend',
+    '98450.00', v_bal::text);
   INSERT INTO probe
   SELECT 'grand total row still excluded', 'excluded', status FROM petty_cash_import_lines WHERE id=v_total;
   INSERT INTO probe

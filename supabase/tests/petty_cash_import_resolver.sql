@@ -77,7 +77,7 @@ BEGIN
     -- Phase B ambiguity + Phase C account-level cases
     (v_batch, v_tenant, 12, '07/02/2026', 'PV-012', 'L', 'rent',            'Building Rent','5000', '',    '2026-02-07'),
     (v_batch, v_tenant, 13, '07/02/2026', 'PV-013', 'M', 'same account',    v_gl_code,     '100',   '',    '2026-02-07'),
-    (v_batch, v_tenant, 14, '07/02/2026', 'PV-014', 'N', 'header account',  '1600',        '100',   '',    '2026-02-07'),
+    (v_batch, v_tenant, 14, '07/02/2026', 'PV-014', 'N', 'parent account',  '1600',        '100',   '',    '2026-02-07'),
     (v_batch, v_tenant, 15, '07/02/2026', 'PV-015', 'O', 'inactive',        '6999',        '100',   '',    '2026-02-07'),
     (v_batch, v_tenant, 16, '07/02/2026', 'PV-016', 'P', 'income on out',   '4060',        '100',   '',    '2026-02-07'),
     (v_batch, v_tenant, 17, '07/02/2026', 'PV-017', 'Q', 'expense on in',   '6020',        '',      '100', '2026-02-07'),
@@ -97,9 +97,9 @@ BEGIN
 
   INSERT INTO probe VALUES
     ('counts.total',      '19', v_r1->>'total'),
-    ('counts.ok',          '5', v_r1->>'ok'),
+    ('counts.ok',          '6', v_r1->>'ok'),
     ('counts.suspense',    '1', v_r1->>'suspense'),
-    ('counts.blocked',    '13', v_r1->>'blocked'),
+    ('counts.blocked',    '12', v_r1->>'blocked'),
     ('counts.duplicates',  '1', v_r1->>'duplicates'),
     ('idempotent',    v_r1::text, v_r2::text),
     ('unmapped_account_types', '["sundry"]', v_r1->>'unmapped_account_types'),
@@ -119,7 +119,7 @@ BEGIN
     ( 7,'account_type_map / ok'),             ( 8,'account_name / ok'),
     ( 9,'account_code / ok'),                 (10,'description_map / ok'),
     (11,'suspense / suspense'),               (12,'AMBIGUOUS_ACCOUNT_NAME / blocked'),
-    (13,'SAME_ACCOUNT_VIOLATION / blocked'),  (14,'ACCOUNT_NOT_POSTABLE / blocked'),
+    (13,'SAME_ACCOUNT_VIOLATION / blocked'),  (14,'account_code / ok'),  -- parent accounts accept postings since 2026-12-01 (1600 has is_postable=false)
     (15,'ACCOUNT_INACTIVE / blocked'),        (16,'INVALID_ACCOUNT_TYPE_OUT / blocked'),
     (17,'INVALID_ACCOUNT_TYPE_IN / blocked'), (18,'PETTY_CASH_GL_TARGET / blocked'),
     (19,'account_name / ok / dup')

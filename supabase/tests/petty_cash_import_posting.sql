@@ -11,7 +11,7 @@ DECLARE
   v_jwt     TEXT := '{"sub":"17aaf884-a9c6-45b7-b6a3-de9d5268c329","role":"authenticated"}';
   v_gl UUID; v_susp UUID; v_obe UUID; v_batch UUID; v_batch2 UUID;
   v_open NUMERIC; v_post JSONB; v_rev JSONB; v_disc JSONB; v_recl JSONB;
-  v_after NUMERIC; v_back NUMERIC; v_err TEXT; v_lineids UUID[]; v_entryids UUID[]; v_imbalance INT;
+  v_after NUMERIC; v_back NUMERIC; v_adj NUMERIC; v_err TEXT; v_lineids UUID[]; v_entryids UUID[]; v_imbalance INT;
 BEGIN
   SELECT account_id INTO v_gl FROM petty_cash_accounts WHERE id = v_fund;
   SELECT id INTO v_obe  FROM accounts WHERE tenant_id=v_tenant AND account_code='3900';
@@ -21,11 +21,17 @@ BEGIN
   INSERT INTO account_settings (tenant_id, suspense_account_id) VALUES (v_tenant, v_susp)
   ON CONFLICT (tenant_id) DO UPDATE SET suspense_account_id = EXCLUDED.suspense_account_id;
 
+  -- The fund carries real tenant activity (it has sat at -20M), and the import's
+  -- opening balance is the fund's all-time balance. Adjust it to exactly 20,000 so
+  -- the posts fit and verify3's 999,999 row still overdraws.
+  SELECT 20000 - coalesce(sum(jl.debit - jl.credit), 0) INTO v_adj
+  FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id
+  WHERE jl.account_id = v_gl AND je.status = 'posted';
   INSERT INTO journal_entries (id, tenant_id, entry_date, description, status, entry_type, is_system_generated, posted_at)
   VALUES ('22222222-2222-2222-2222-222222222222', v_tenant, '2026-02-01', 'fixture float', 'posted', 'manual', true, now());
   INSERT INTO journal_lines (journal_entry_id, tenant_id, account_id, debit, credit)
-  VALUES ('22222222-2222-2222-2222-222222222222', v_tenant, v_gl, 20000, 0),
-         ('22222222-2222-2222-2222-222222222222', v_tenant, v_obe, 0, 20000);
+  VALUES ('22222222-2222-2222-2222-222222222222', v_tenant, v_gl,  greatest(v_adj, 0), greatest(-v_adj, 0)),
+         ('22222222-2222-2222-2222-222222222222', v_tenant, v_obe, greatest(-v_adj, 0), greatest(v_adj, 0));
 
   INSERT INTO petty_cash_account_map (tenant_id, match_type, match_key, account_id)
   VALUES (v_tenant, 'account_type', fn_normalize_import_key('Fuel Allowance'),

@@ -70,10 +70,9 @@ Results grid keeps batch/tab/page in the URL and reads from staging tables.
 `supabase/tests/petty_cash_*.sql` (probe harness, all roll back): run with
 `npx supabase db query --linked --file <file>`. `petty_cash_voucher_lifecycle.sql` (35 probes) covers numbering, the guard,
 post, the unique-source backstop, reversal, counts, and import revert after a single reversal. The double-post race needs two
-sessions and is not covered. Known stale as of 2026-12-23 (they fail the same way before and after the hardening):
-`petty_cash_import_posting` and `petty_cash_import_rectify_remainder` (fixture fund in tenant e5e960b0 is at −20.6M, so
-their fixed 20k float overdraws), and `petty_cash_import_resolver` row 14 (still expects a parent account to be
-unpostable, which changed on 2026-12-01).
+sessions and is not covered. The fund in fixture tenant e5e960b0 carries real activity (about −20.6M), and the import's
+opening balance is the fund's **all-time** balance. Suites that post therefore adjust the fund to an exact figure with a
+fixture entry. Never top it up by a fixed amount.
 Vitest: `src/test/pettyCashImportParser.test.ts`, `src/test/pettyCashVoucherDocument.test.tsx`.
 
 ## Hooks / lib
