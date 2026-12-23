@@ -214,7 +214,7 @@ export default function PettyCashVoucherForm() {
   const showSummary = submitAttempted && (hasHardErrors || !!periodLockError);
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto">
+    <div className="space-y-8 max-w-7xl mx-auto">
       <div className="page-header">
         <div>
           <h1 className="page-title">New Petty Cash Voucher</h1>
@@ -223,13 +223,13 @@ export default function PettyCashVoucherForm() {
       </div>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-base font-mono">{voucherNumber || "Generating..."}</CardTitle>
+        <CardHeader className="px-8 pt-8 pb-4">
+          <CardTitle className="text-lg font-mono">{voucherNumber || "Generating..."}</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-6">
+        <CardContent className="space-y-8 px-8 pb-8">
           {/* Header fields */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-x-6 gap-y-5">
+            <div className="space-y-2">
               <Label>Date</Label>
               <Input
                 type="date"
@@ -238,14 +238,14 @@ export default function PettyCashVoucherForm() {
                 aria-invalid={!!periodLockError}
               />
               {periodLockError && (
-                <p className="text-xs text-destructive mt-1">{periodLockError}</p>
+                <p className="text-xs text-destructive">{periodLockError}</p>
               )}
             </div>
-            <div>
+            <div className="space-y-2">
               <Label>Paid To</Label>
               <Input value={paidTo} onChange={(e) => setPaidTo(e.target.value)} placeholder="Recipient name" />
             </div>
-            <div>
+            <div className="space-y-2">
               <Label>Petty Cash Account</Label>
               <Select value={pcAccountId} onValueChange={setPcAccountId}>
                 <SelectTrigger aria-invalid={submitAttempted && !!headerError}>
@@ -258,10 +258,10 @@ export default function PettyCashVoucherForm() {
                 </SelectContent>
               </Select>
               {submitAttempted && headerError && (
-                <p className="text-xs text-destructive mt-1">{headerError}</p>
+                <p className="text-xs text-destructive">{headerError}</p>
               )}
             </div>
-            <div>
+            <div className="space-y-2">
               <Label>Authorized By</Label>
               <Select value={authorizedBy} onValueChange={setAuthorizedBy}>
                 <SelectTrigger><SelectValue placeholder="Select user" /></SelectTrigger>
@@ -296,7 +296,7 @@ export default function PettyCashVoucherForm() {
 
           {/* Lines table */}
           <div>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center justify-between mb-3">
               <Label className="text-sm font-semibold">Voucher Lines</Label>
               <Button type="button" variant="outline" size="sm" onClick={addLine}>
                 <Plus className="w-3 h-3 mr-1" /> Add Line
@@ -306,12 +306,12 @@ export default function PettyCashVoucherForm() {
               <table className="w-full text-sm">
                 <thead className="bg-muted">
                   <tr>
-                    <th className="px-3 py-2 text-left w-12">S.No</th>
-                    <th className="px-3 py-2 text-left w-32">Date</th>
-                    <th className="px-3 py-2 text-left">Description</th>
-                    <th className="px-3 py-2 text-left w-64">Account</th>
-                    <th className="px-3 py-2 text-right w-32">Amount</th>
-                    <th className="px-3 py-2 w-10"></th>
+                    <th className="px-4 py-3 text-left w-14">S.No</th>
+                    <th className="px-4 py-3 text-left w-40">Date</th>
+                    <th className="px-4 py-3 text-left">Description</th>
+                    <th className="px-4 py-3 text-left w-80">Account</th>
+                    <th className="px-4 py-3 text-right w-40">Amount</th>
+                    <th className="px-4 py-3 w-12"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -323,20 +323,20 @@ export default function PettyCashVoucherForm() {
                     const errId = `line-${idx}-account-err`;
                     return (
                       <tr key={idx} className="border-t align-top">
-                        <td className="px-3 py-2 text-muted-foreground">{idx + 1}</td>
-                        <td className="px-3 py-1">
-                          <Input type="date" value={line.date} onChange={(ev) => updateLine(idx, "date", ev.target.value)} className="h-8 text-xs" />
+                        <td className="px-4 py-3 text-muted-foreground">{idx + 1}</td>
+                        <td className="px-4 py-2">
+                          <Input type="date" value={line.date} onChange={(ev) => updateLine(idx, "date", ev.target.value)} className="h-9 text-sm" />
                         </td>
-                        <td className="px-3 py-1">
-                          <Input value={line.description} onChange={(ev) => updateLine(idx, "description", ev.target.value)} placeholder="Description" className="h-8 text-xs" />
+                        <td className="px-4 py-2">
+                          <Input value={line.description} onChange={(ev) => updateLine(idx, "description", ev.target.value)} placeholder="Description" className="h-9 text-sm" />
                         </td>
-                        <td className="px-3 py-1">
+                        <td className="px-4 py-2">
                           <AccountCombobox
                             options={selectableLineAccounts}
                             value={line.account_id}
                             onChange={(v) => updateLine(idx, "account_id", v)}
                             placeholder="Select account"
-                            className={`h-8 text-xs ${
+                            className={`h-9 text-sm ${
                               showErr && e.account
                                 ? "border-destructive ring-1 ring-destructive"
                                 : showWarn
@@ -374,12 +374,12 @@ export default function PettyCashVoucherForm() {
                             </div>
                           )}
                         </td>
-                        <td className="px-3 py-1">
+                        <td className="px-4 py-2">
                           <Input
                             type="number"
                             value={line.amount || ""}
                             onChange={(ev) => updateLine(idx, "amount", ev.target.value)}
-                            className={`h-8 text-xs text-right ${
+                            className={`h-9 text-sm text-right ${
                               showErr && e.amount ? "border-destructive ring-1 ring-destructive" : ""
                             }`}
                             min={0}
@@ -390,8 +390,8 @@ export default function PettyCashVoucherForm() {
                             <p className="text-[11px] text-destructive mt-1 leading-tight">{e.amount}</p>
                           )}
                         </td>
-                        <td className="px-3 py-1 text-center">
-                          <Button type="button" variant="ghost" size="icon" className="h-7 w-7" onClick={() => removeLine(idx)} disabled={lines.length <= 1}>
+                        <td className="px-4 py-2 text-center">
+                          <Button type="button" variant="ghost" size="icon" className="h-8 w-8" onClick={() => removeLine(idx)} disabled={lines.length <= 1}>
                             <Trash2 className="w-3.5 h-3.5 text-destructive" />
                           </Button>
                         </td>
@@ -401,8 +401,8 @@ export default function PettyCashVoucherForm() {
                 </tbody>
                 <tfoot>
                   <tr className="border-t bg-muted/50">
-                    <td colSpan={4} className="px-3 py-2 text-right font-semibold">Total</td>
-                    <td className="px-3 py-2 text-right font-bold">{formatCurrency(total)}</td>
+                    <td colSpan={4} className="px-4 py-3 text-right font-semibold">Total</td>
+                    <td className="px-4 py-3 text-right font-bold text-base">{formatCurrency(total)}</td>
                     <td></td>
                   </tr>
                 </tfoot>
@@ -422,7 +422,7 @@ export default function PettyCashVoucherForm() {
 
           {/* Receipt attachments */}
           <div>
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center justify-between mb-3">
               <Label className="text-sm font-semibold">Receipt Attachments</Label>
               <div>
                 <input ref={fileInputRef} type="file" accept="image/*,.pdf" multiple className="hidden" onChange={handleFileUpload} />
@@ -446,7 +446,7 @@ export default function PettyCashVoucherForm() {
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-between pt-4 border-t">
+          <div className="flex items-center justify-between pt-6 border-t">
             <div className="text-sm text-muted-foreground">
               Prepared by: <span className="font-medium text-foreground">Current User</span>
             </div>
